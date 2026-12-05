@@ -13,14 +13,42 @@ permissions:
   contents: read
 
 jobs:
-  build-and-test:
-    name: SwiftPM Tests & Xcode 27 Simulator Build
+  kit-tests:
+    name: SwiftPM Unit Tests
     runs-on: xcode-27
-    timeout-minutes: 30
+    timeout-minutes: 20
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
+
+      - name: Check repository hygiene (no secrets or private IPs)
+        run: |
+          set -euo pipefail
+          if find . -maxdepth 4 \( -name '*.p8' -o -name '*.p12' -o -name '*.mobileprovision' -o -name 'Config.xcconfig' \) -not -path './.git/*' | grep -q .; then
+            echo "Found forbidden signing/config artifact in repository" >&2
+            exit 1
+          fi
+          if grep -rnE "192\.168\.[0-9]+\.[0-9]+|100\.64\.[0-9]+\.[0-9]+|BEGIN PRIVATE KEY" App Packages ci .github 2>/dev/null; then
+            echo "Found private IP or key material in tracked source" >&2
+            exit 1
+          fi
+
+      - name: Check CI helper script syntax
+        run: ruby -c ci/select_testflight_build_number.rb
+
+      - name: Run HappyClawKit unit tests
+        working-directory: Packages/HappyClawKit
+        run: swift test --enable-code-coverage
+
+  ios-build-and-test:
+    name: Xcode 27 Build & iOS Tests
+    runs-on: xcode-27
+    timeout-minutes: 35
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
 
       - name: Select and verify Xcode 27.1+ (iPhone Duo SDK)
         run: |
@@ -36,23 +64,43 @@ jobs:
           xcodebuild -version
           xcodebuild -showsdks | grep -E "iphonesimulator27\.(1|2|[3-9])"
 
-      - name: Run HappyClawKit unit tests
-        working-directory: Packages/HappyClawKit
-        run: swift test
-
       - name: Generate Xcode project
         run: |
           set -euo pipefail
           brew install xcodegen
           xcodegen generate --spec project.yml
 
-      - name: Build for iOS 27 Simulator (unsigned)
+      - name: Resolve simulator destination
+        run: |
+          set -euo pipefail
+          udid="$(xcrun simctl list devices available -j | python3 -c '
+          import json, sys
+          data = json.load(sys.stdin)["devices"]
+          candidates = []
+          for runtime, devices in data.items():
+              if "iOS-27" not in runtime:
+                  continue
+              for d in devices:
+                  if not d.get("isAvailable"):
+                      continue
+                  name = d.get("name", "")
+                  if "iPhone" in name and "Duo" not in name:
+                      candidates.append((name, d["udid"]))
+          candidates.sort()
+          if not candidates:
+              sys.exit("No iOS 27 iPhone simulator found")
+          print(candidates[-1][1])
+          ')"
+          echo "SIM_UDID=$udid" >> "$GITHUB_ENV"
+          echo "Using simulator UDID: $udid"
+
+      - name: Build and run HappyClawTests on iOS 27 Simulator
         run: |
           set -euo pipefail
           xcodebuild \
             -project HappyClaw.xcodeproj \
             -scheme HappyClaw \
             -configuration Debug \
-            -destination "generic/platform=iOS Simulator" \
+            -destination "platform=iOS Simulator,id=${SIM_UDID}" \
             CODE_SIGNING_ALLOWED=NO \
-            build
+            test

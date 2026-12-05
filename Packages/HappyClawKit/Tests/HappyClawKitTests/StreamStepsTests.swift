@@ -47,6 +47,49 @@ struct StreamStepsTests {
         #expect(reducer.steps[1].resultPreview == "170 lines read")
     }
 
+    @Test("Handles subagent tasks, commentary progress, tool errors, and reset")
+    func handlesTasksErrorsAndReset() {
+        var reducer = StreamTurnReducer()
+        reducer.apply(
+            StreamEventPayload(eventType: "commentary", text: "正在扫描仓库", progress: true),
+            nowMs: 100
+        )
+        reducer.apply(
+            StreamEventPayload(eventType: "task_start", taskId: "t1", taskDescription: "运行测试"),
+            nowMs: 200
+        )
+        reducer.apply(
+            StreamEventPayload(eventType: "task_progress", taskId: "t1", summary: "执行中 50%"),
+            nowMs: 300
+        )
+        reducer.apply(
+            StreamEventPayload(eventType: "task_notification", taskId: "t1", taskStatus: "failed", summary: "退出码 1"),
+            nowMs: 400
+        )
+        reducer.apply(
+            StreamEventPayload(eventType: "tool_use_start", toolUseId: "b1", toolName: "Bash"),
+            nowMs: 500
+        )
+        reducer.apply(
+            StreamEventPayload(eventType: "tool_result", toolUseId: "b1", toolResultPreview: "Permission denied", isError: true),
+            nowMs: 600
+        )
+
+        #expect(reducer.steps.count == 3)
+        #expect(reducer.steps[0].kind == .text)
+        #expect(reducer.steps[0].progress == true)
+        #expect(reducer.steps[1].kind == .task)
+        #expect(reducer.steps[1].status == .error)
+        #expect(reducer.steps[1].summary == "退出码 1")
+        #expect(reducer.steps[2].kind == .tool)
+        #expect(reducer.steps[2].status == .error)
+
+        reducer.reset()
+        #expect(reducer.steps.isEmpty)
+        #expect(reducer.partialText.isEmpty)
+        #expect(reducer.isStreaming == false)
+    }
+
     @Test("Parses AskUserQuestion frames from WebSocket JSON")
     func parsesAskUserQuestionFrame() {
         let json = """

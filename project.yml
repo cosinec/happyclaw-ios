@@ -48,15 +48,34 @@ targets:
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
         CODE_SIGN_ENTITLEMENTS: App/HappyClaw.entitlements
 
+  HappyClawTests:
+    type: bundle.unit-test
+    platform: iOS
+    deploymentTarget: "26.0"
+    sources:
+      - path: App/Tests
+    dependencies:
+      - target: HappyClaw
+      - package: HappyClawKit
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(HAPPYCLAW_BUNDLE_ID).tests
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_HOST: "$(BUILT_PRODUCTS_DIR)/HappyClaw.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/HappyClaw"
+        BUNDLE_LOADER: "$(TEST_HOST)"
+
 schemes:
   HappyClaw:
     build:
       targets:
         HappyClaw: all
+        HappyClawTests: [test]
     run:
       config: Debug
     test:
       config: Debug
+      targets:
+        - HappyClawTests
     profile:
       config: Release
     analyze:
