@@ -196,5 +196,6 @@ jobs:
           api-key-id: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
           api-private-key: ${{ secrets.APP_STORE_CONNECT_PRIVATE_KEY }}
           release-notes: ${{ github.event.release.body || inputs.release_notes || format('HappyClaw iOS {0}', env.MARKETING_VERSION) }}
-          uses-non-exempt-encryption: false
+          # ITSAppUsesNonExemptEncryption=false is already declared in App/Info.plist;
+          # passing uses-non-exempt-encryption causes ASC API 409 ("already set").
           wait-for-processing: true
