@@ -81,6 +81,18 @@ jobs:
         working-directory: Packages/HappyClawKit
         run: swift test
 
+      - name: Run HappyClawCore unit tests
+        working-directory: Packages/HappyClawCore
+        run: swift test
+
+      - name: Run HappyClawDesignSystem token & WCAG contrast tests
+        working-directory: Packages/HappyClawDesignSystem
+        run: swift test
+
+      - name: Run HappyClawFeatures unit tests
+        working-directory: Packages/HappyClawFeatures
+        run: swift test
+
       - name: Resolve version and TestFlight changelog
         env:
           RELEASE_TAG: ${{ github.event.release.tag_name }}
@@ -184,5 +196,6 @@ jobs:
           api-key-id: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
           api-private-key: ${{ secrets.APP_STORE_CONNECT_PRIVATE_KEY }}
           release-notes: ${{ github.event.release.body || inputs.release_notes || format('HappyClaw iOS {0}', env.MARKETING_VERSION) }}
-          uses-non-exempt-encryption: false
+          # ITSAppUsesNonExemptEncryption=false is already declared in App/Info.plist;
+          # passing uses-non-exempt-encryption causes ASC API 409 ("already set").
           wait-for-processing: true

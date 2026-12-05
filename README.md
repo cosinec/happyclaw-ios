@@ -1,26 +1,29 @@
 # HappyClaw iOS
 
-Native Swift 6 + SwiftUI iOS client for self-hosted [HappyClaw](https://github.com/riba2534/happyclaw) instances, built natively for **Liquid Glass (iOS 26+)** and **iPhone Duo (iOS 27.1+ SDK)**.
+Native Swift 6 + SwiftUI iOS client for self-hosted [HappyClaw](https://github.com/riba2534/happyclaw) instances, built natively for **iOS 26 Liquid Glass** with **HappyClaw / Claude official palettes** and **1:1 HappyClaw Web feature parity**.
 
-## Architecture
+## 4-Layer Modular Architecture
 
-- **`Packages/HappyClawKit`** — Pure Swift 6 library (runs `swift test` on macOS & iOS) containing:
-  - REST client (`Authorization: Bearer` signed session token + 2FA login)
-  - WebSocket client (`URLSessionWebSocketTask` with exponential backoff + `AsyncStream`)
-  - 1:1 ports of HappyClaw's `shared/session-order.ts` (`SessionOrdering`) and `shared/stream-steps.ts` (`StreamTurnReducer` + `AskUserQuestion` parsing)
-  - Keychain credential store
-- **`App/`** — Pure SwiftUI native app (`iOS 26.0` deployment target, built with `Xcode 27.1+ / iOS 27.1+ SDK`):
-  - **Liquid Glass**: Floating chrome (`GlassEffectContainer`, `.glassEffect()`, `.glassEffectID`, `.buttonStyle(.glass)` / `.glassProminent`, `ConcentricRectangle`) strictly separated from solid content surfaces, with `accessibilityReduceTransparency` fallback.
-  - **iPhone Duo**: Adaptive `NavigationSplitView` + trailing `.inspector` column for the 7.6″ unfolded inner screen (`regular × regular`), automatically collapsing to a streamlined compact stack for the 5.4″ outer screen (`compact`) with concise actions suited to iOS 27.1 vertical side bars.
-  - **Themes**: Matches HappyClaw's `teal`, `orange`, and `neutral` themes across Light & Dark modes.
+See [ARCHITECTURE.md](ARCHITECTURE.md) for the full architecture diagram and the **3-step Web-to-iOS parity SOP** for adding future HappyClaw Web pages.
 
-## Local Development
+- **`Packages/HappyClawKit`** — Pure Swift 6 networking & domain SDK: REST client (`Authorization: Bearer` + 2FA), WebSocket streaming (`URLSessionWebSocketTask`), `StreamTurnReducer`, `SessionOrdering`, `KeychainStore`, and full Platform API endpoints (Workspaces, AgentProfiles, Automations, WorkItems, Workspace Memory, Skills, MCP Servers, Plugins, IM Channels, Usage/Billing, Monitor).
+- **`Packages/HappyClawCore`** — Pure Swift 6 navigation contract & `FeatureRegistry` (single source of truth mapping every HappyClaw Web route/file/API prefix to iOS), `AppearancePreferences`, and full-domain `HappyClawFixtures` for interactive Demo mode.
+- **`Packages/HappyClawDesignSystem`** — Exports `HappyClawDesignTokens` (Web-synced `orange` Claude Warm Terracotta, `teal` HappyClaw Classic, and `neutral` palettes with WCAG 2.1 contrast tests) and `HappyClawDesignSystem` (`HappyClawThemeContainer`, `.hcLiquidGlass()`, `.hcPaperCard()`, and reusable Glass primitives).
+- **`Packages/HappyClawFeatures`** — `@MainActor @Observable AppStore`, `HappyClawRootView`, `FloatingGlassTabBar`, and vertical feature slices (`Auth`, `Chat`, `Workspaces`, `Agents`, `Automations`, `Platform/*`).
+- **`App/`** — Thin iOS application shell (`HappyClawApp.swift`, `Info.plist`, `Assets.xcassets`).
 
-Requirements: **Xcode 27.1+ (iOS 27.1+ SDK)** and **XcodeGen** (`brew install xcodegen`).
+## Local Development & Verification
+
+Requirements: **Swift 6.0+**, **XcodeGen** (`brew install xcodegen`), and **Xcode 27.1+ (iOS 26+/27.1+ SDK)** for iOS Simulator / device builds.
 
 ```bash
-# Run SwiftPM unit tests
+# Run all SwiftPM unit & design-token tests
 swift test --package-path Packages/HappyClawKit
+swift test --package-path Packages/HappyClawCore
+swift test --package-path Packages/HappyClawDesignSystem
+
+# Verify full SwiftUI feature layer compiles cleanly under Swift 6
+swift build --package-path Packages/HappyClawFeatures
 
 # Generate Xcode project
 xcodegen generate --spec project.yml
@@ -29,11 +32,11 @@ xcodegen generate --spec project.yml
 cp Config.xcconfig.example Config.xcconfig
 ```
 
-Launch with `--demo` (or tap **进入本地演示模式** on the login screen) to preview Liquid Glass and iPhone Duo adaptive layouts without a live server.
+Tap **体验全功能 Demo（无需服务器）** on the login screen (or launch with `--demo`) to explore all 5 core tabs, all 11 Platform Hub modules, live Liquid Glass theme switching, and simulated streaming replies offline.
 
 ## Backend Requirement
 
-Native Bearer session auth requires HappyClaw with the `feat/ios-bearer-auth` backend change (`X-HappyClaw-Client: ios` on login + `Authorization: Bearer <signed-session-token>` on HTTP & `/ws`).
+Native Bearer session auth requires HappyClaw with `X-HappyClaw-Client: ios` on login and `Authorization: Bearer <signed-session-token>` on HTTP & `/ws`.
 
 ## GitHub Release → TestFlight Automation
 
@@ -43,7 +46,7 @@ Configure these in GitHub **Settings → Environments → `ios-testflight`**:
 
 | Kind | Name | Description |
 | --- | --- | --- |
-| Secret | `APP_STORE_CONNECT_KEY_ID` | App Store Connect API Key ID (`Admin` role, required for automatic signing certificate/profile creation) |
+| Secret | `APP_STORE_CONNECT_KEY_ID` | App Store Connect API Key ID (`Admin` role) |
 | Secret | `APP_STORE_CONNECT_ISSUER_ID` | App Store Connect Issuer UUID |
 | Secret | `APP_STORE_CONNECT_PRIVATE_KEY` | Full contents of `AuthKey_<ID>.p8` |
 | Variable | `APPLE_TEAM_ID` | 10-character Apple Developer Team ID |

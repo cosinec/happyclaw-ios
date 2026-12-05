@@ -63,7 +63,7 @@ public actor HappyClawAPIClient {
             let challenge: String?
         }
 
-        let raw: LoginRaw = try await request(
+        let (raw, http): (LoginRaw, HTTPURLResponse) = try await requestWithResponse(
             "POST",
             path: "/api/auth/login",
             body: LoginBody(username: username, password: password),
@@ -77,7 +77,12 @@ public actor HappyClawAPIClient {
         guard let user = raw.user else {
             throw HappyClawAPIError.decodingError("缺少用户信息")
         }
-        guard let token = raw.session_token, !token.isEmpty else {
+        let token: String
+        if let bearer = raw.session_token, !bearer.isEmpty {
+            token = bearer
+        } else if let cookieToken = Self.extractSessionCookieToken(from: http, url: baseURL) {
+            token = cookieToken
+        } else {
             throw HappyClawAPIError.missingSessionToken
         }
         sessionToken = token
@@ -94,7 +99,7 @@ public actor HappyClawAPIClient {
             let session_token: String?
         }
 
-        let raw: VerifyRaw = try await request(
+        let (raw, http): (VerifyRaw, HTTPURLResponse) = try await requestWithResponse(
             "POST",
             path: "/api/auth/login/2fa",
             body: VerifyBody(challenge: challenge, code: code),
@@ -104,7 +109,12 @@ public actor HappyClawAPIClient {
         guard let user = raw.user else {
             throw HappyClawAPIError.decodingError("缺少用户信息")
         }
-        guard let token = raw.session_token, !token.isEmpty else {
+        let token: String
+        if let bearer = raw.session_token, !bearer.isEmpty {
+            token = bearer
+        } else if let cookieToken = Self.extractSessionCookieToken(from: http, url: baseURL) {
+            token = cookieToken
+        } else {
             throw HappyClawAPIError.missingSessionToken
         }
         sessionToken = token
@@ -202,21 +212,55 @@ public actor HappyClawAPIClient {
 
     // MARK: - Messages & Control
 
-    public func fetchMessages(workspaceJid: String, sessionId: String, limit: Int = 50) async throws -> [ChatMessage] {
+    public func fetchMessages(
+        workspaceJid: String,
+        sessionId: String,
+        limit: Int = 50,
+        before: String? = nil
+    ) async throws -> [ChatMessage] {
+        try await fetchMessagesPage(
+            workspaceJid: workspaceJid,
+            sessionId: sessionId,
+            limit: limit,
+            before: before
+        ).messages
+    }
+
+    public func fetchMessagesPage(
+        workspaceJid: String,
+        sessionId: String,
+        limit: Int = 50,
+        before: String? = nil
+    ) async throws -> (messages: [ChatMessage], hasMore: Bool) {
         struct MessagesEnvelope: Decodable {
             let messages: [ChatMessage]
+            let hasMore: Bool?
         }
         let encoded = encodePathSegment(workspaceJid)
-        let query = [
+        var query = [
             URLQueryItem(name: "agentId", value: sessionId),
             URLQueryItem(name: "limit", value: String(limit)),
         ]
+        if let before, !before.isEmpty {
+            query.append(URLQueryItem(name: "before", value: before))
+        }
         let envelope: MessagesEnvelope = try await request(
             "GET",
             path: "/api/groups/\(encoded)/messages",
             queryItems: query
         )
-        return envelope.messages
+        // HappyClaw /api/groups/:jid/messages returns newest-first for cursor pagination.
+        // Normalize to chronological oldest-first order for chat rendering.
+        let ordered: [ChatMessage]
+        if envelope.messages.count >= 2,
+           let first = envelope.messages.first,
+           let last = envelope.messages.last,
+           first.timestamp > last.timestamp {
+            ordered = Array(envelope.messages.reversed())
+        } else {
+            ordered = envelope.messages
+        }
+        return (ordered, envelope.hasMore ?? false)
     }
 
     public func sendMessage(
@@ -284,13 +328,13 @@ public actor HappyClawAPIClient {
 
     // MARK: - Core Request Pipeline
 
-    private func encodePathSegment(_ raw: String) -> String {
+    func encodePathSegment(_ raw: String) -> String {
         raw.addingPercentEncoding(
             withAllowedCharacters: .urlPathAllowed.subtracting(CharacterSet(charactersIn: "/?#:@%"))
         ) ?? raw
     }
 
-    private func request<Response: Decodable>(
+    func request<Response: Decodable>(
         _ method: String,
         path: String,
         queryItems: [URLQueryItem] = [],
@@ -307,7 +351,7 @@ public actor HappyClawAPIClient {
         )
     }
 
-    private func request<Body: Encodable, Response: Decodable>(
+    func request<Body: Encodable, Response: Decodable>(
         _ method: String,
         path: String,
         queryItems: [URLQueryItem] = [],
@@ -334,11 +378,49 @@ public actor HappyClawAPIClient {
         authenticated: Bool,
         extraHeaders: [String: String]
     ) async throws -> Response {
+        let (decoded, _): (Response, HTTPURLResponse) = try await requestWithResponseData(
+            method,
+            path: path,
+            queryItems: queryItems,
+            bodyData: bodyData,
+            authenticated: authenticated,
+            extraHeaders: extraHeaders
+        )
+        return decoded
+    }
+
+    private func requestWithResponse<Body: Encodable, Response: Decodable>(
+        _ method: String,
+        path: String,
+        queryItems: [URLQueryItem] = [],
+        body: Body,
+        authenticated: Bool = true,
+        extraHeaders: [String: String] = [:]
+    ) async throws -> (Response, HTTPURLResponse) {
+        let data = try JSONEncoder().encode(body)
+        return try await requestWithResponseData(
+            method,
+            path: path,
+            queryItems: queryItems,
+            bodyData: data,
+            authenticated: authenticated,
+            extraHeaders: extraHeaders
+        )
+    }
+
+    private func requestWithResponseData<Response: Decodable>(
+        _ method: String,
+        path: String,
+        queryItems: [URLQueryItem],
+        bodyData: Data?,
+        authenticated: Bool,
+        extraHeaders: [String: String]
+    ) async throws -> (Response, HTTPURLResponse) {
         guard var components = URLComponents(url: baseURL, resolvingAgainstBaseURL: false) else {
             throw HappyClawAPIError.invalidBaseURL
         }
-        let existingPath = components.percentEncodedPath
-        let basePath = existingPath.hasSuffix("/") ? String(existingPath.dropLast()) : existingPath
+        let rawBasePath = components.percentEncodedPath
+        let basePath = rawBasePath.hasSuffix("/") ? String(rawBasePath.dropLast()) : rawBasePath
         components.percentEncodedPath = basePath + path
         if !queryItems.isEmpty {
             components.queryItems = queryItems
@@ -350,15 +432,19 @@ public actor HappyClawAPIClient {
         var urlRequest = URLRequest(url: url)
         urlRequest.httpMethod = method
         urlRequest.timeoutInterval = 30
+        urlRequest.httpShouldHandleCookies = false
         urlRequest.setValue("application/json", forHTTPHeaderField: "Accept")
-        urlRequest.setValue("HappyClaw-iOS/0.1", forHTTPHeaderField: "User-Agent")
+        urlRequest.setValue("HappyClaw-iOS/0.2", forHTTPHeaderField: "User-Agent")
 
+        if let origin = Self.originHeader(for: baseURL) {
+            urlRequest.setValue(origin, forHTTPHeaderField: "Origin")
+        }
         if let bodyData {
             urlRequest.httpBody = bodyData
             urlRequest.setValue("application/json", forHTTPHeaderField: "Content-Type")
         }
         if authenticated, let sessionToken {
-            urlRequest.setValue("Bearer \(sessionToken)", forHTTPHeaderField: "Authorization")
+            Self.applyAuthHeader(token: sessionToken, to: &urlRequest)
         }
         for (key, value) in extraHeaders {
             urlRequest.setValue(value, forHTTPHeaderField: key)
@@ -383,13 +469,54 @@ public actor HappyClawAPIClient {
         }
 
         if data.isEmpty, let empty = EmptyJSON() as? Response {
-            return empty
+            return (empty, http)
         }
         do {
-            return try decoder.decode(Response.self, from: data)
+            return (try decoder.decode(Response.self, from: data), http)
         } catch {
             throw HappyClawAPIError.decodingError(error.localizedDescription)
         }
+    }
+
+    static func originHeader(for baseURL: URL) -> String? {
+        guard let comps = URLComponents(url: baseURL, resolvingAgainstBaseURL: false),
+              let scheme = comps.scheme,
+              let host = comps.host else {
+            return nil
+        }
+        if let port = comps.port {
+            return "\(scheme)://\(host):\(port)"
+        }
+        return "\(scheme)://\(host)"
+    }
+
+    static func applyAuthHeader(token: String, to request: inout URLRequest) {
+        if token.hasPrefix("cookie:") {
+            let cookieValue = String(token.dropFirst("cookie:".count))
+            request.setValue(cookieValue, forHTTPHeaderField: "Cookie")
+        } else {
+            request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        }
+    }
+
+    static func extractSessionCookieToken(from response: HTTPURLResponse, url: URL) -> String? {
+        var stringHeaders: [String: String] = [:]
+        for (key, value) in response.allHeaderFields {
+            if let k = key as? String, let v = value as? String {
+                stringHeaders[k] = v
+            }
+        }
+        let cookies = HTTPCookie.cookies(withResponseHeaderFields: stringHeaders, for: url)
+        let preferredNames = ["__Host-happyclaw_session", "happyclaw_session"]
+        for name in preferredNames {
+            if let cookie = cookies.first(where: { $0.name == name }), !cookie.value.isEmpty {
+                return "cookie:\(cookie.name)=\(cookie.value)"
+            }
+        }
+        if let first = cookies.first(where: { $0.name.lowercased().contains("session") }), !first.value.isEmpty {
+            return "cookie:\(first.name)=\(first.value)"
+        }
+        return nil
     }
 }
 

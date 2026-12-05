@@ -1,0 +1,43 @@
+// swift-tools-version: 6.0
+import PackageDescription
+
+let package = Package(
+    name: "HappyClawFeatures",
+    platforms: [
+        .iOS(.v18),
+        .macOS(.v15),
+    ],
+    products: [
+        .library(name: "HappyClawFeatures", targets: ["HappyClawFeatures"]),
+    ],
+    dependencies: [
+        .package(path: "../HappyClawKit"),
+        .package(path: "../HappyClawCore"),
+        .package(path: "../HappyClawDesignSystem"),
+    ],
+    targets: [
+        .target(
+            name: "HappyClawFeatures",
+            dependencies: [
+                .product(name: "HappyClawKit", package: "HappyClawKit"),
+                .product(name: "HappyClawCore", package: "HappyClawCore"),
+                .product(name: "HappyClawDesignTokens", package: "HappyClawDesignSystem"),
+                .product(name: "HappyClawDesignSystem", package: "HappyClawDesignSystem"),
+            ],
+            swiftSettings: [
+                .swiftLanguageMode(.v6),
+            ]
+        ),
+        .testTarget(
+            name: "HappyClawFeaturesTests",
+            dependencies: [
+                "HappyClawFeatures",
+                .product(name: "HappyClawCore", package: "HappyClawCore"),
+                .product(name: "HappyClawKit", package: "HappyClawKit"),
+            ],
+            swiftSettings: [
+                .swiftLanguageMode(.v6),
+            ]
+        ),
+    ]
+)

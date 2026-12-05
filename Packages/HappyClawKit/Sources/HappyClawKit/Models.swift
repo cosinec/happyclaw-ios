@@ -129,7 +129,40 @@ public struct SessionInfo: Codable, Sendable, Identifiable, Hashable {
         case lastActiveAt = "last_active_at"
         case pinnedAt = "pinned_at"
         case lastMessagePreview = "last_message_preview"
+        case latestMessage = "latest_message"
         case sourceKind = "source_kind"
+    }
+
+    private struct LatestMessagePayload: Decodable {
+        let content: String?
+        let timestamp: String?
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        name = try c.decode(String.self, forKey: .name)
+        kind = try c.decodeIfPresent(String.self, forKey: .kind)
+        status = try c.decodeIfPresent(String.self, forKey: .status)
+        createdAt = try c.decodeIfPresent(String.self, forKey: .createdAt) ?? ""
+        let latest = try c.decodeIfPresent(LatestMessagePayload.self, forKey: .latestMessage)
+        lastActiveAt = try c.decodeIfPresent(String.self, forKey: .lastActiveAt) ?? latest?.timestamp
+        pinnedAt = try c.decodeIfPresent(String.self, forKey: .pinnedAt)
+        lastMessagePreview = try c.decodeIfPresent(String.self, forKey: .lastMessagePreview) ?? latest?.content
+        sourceKind = try c.decodeIfPresent(String.self, forKey: .sourceKind)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(id, forKey: .id)
+        try c.encode(name, forKey: .name)
+        try c.encodeIfPresent(kind, forKey: .kind)
+        try c.encodeIfPresent(status, forKey: .status)
+        try c.encode(createdAt, forKey: .createdAt)
+        try c.encodeIfPresent(lastActiveAt, forKey: .lastActiveAt)
+        try c.encodeIfPresent(pinnedAt, forKey: .pinnedAt)
+        try c.encodeIfPresent(lastMessagePreview, forKey: .lastMessagePreview)
+        try c.encodeIfPresent(sourceKind, forKey: .sourceKind)
     }
 
     public init(
@@ -277,14 +310,24 @@ public struct WorkspaceFileEntry: Codable, Sendable, Identifiable, Equatable {
 }
 
 public struct SessionModelSummary: Sendable, Equatable {
+    public let modelConfigId: String?
     public let connectionName: String?
     public let model: String
     public let effort: String?
+    public let isCustomSelection: Bool
 
-    public init(connectionName: String?, model: String, effort: String? = nil) {
+    public init(
+        modelConfigId: String? = nil,
+        connectionName: String?,
+        model: String,
+        effort: String? = nil,
+        isCustomSelection: Bool = false
+    ) {
+        self.modelConfigId = modelConfigId
         self.connectionName = connectionName
         self.model = model
         self.effort = effort
+        self.isCustomSelection = isCustomSelection
     }
 }
 

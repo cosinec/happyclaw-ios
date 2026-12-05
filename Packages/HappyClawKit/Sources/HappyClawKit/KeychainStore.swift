@@ -13,7 +13,13 @@ public struct ServerCredentials: Codable, Sendable, Equatable {
     }
 }
 
-public final class KeychainStore: Sendable {
+public protocol CredentialStoring: Sendable {
+    func save(_ credentials: ServerCredentials) throws
+    func load() -> ServerCredentials?
+    func clear()
+}
+
+public final class KeychainStore: CredentialStoring, Sendable {
     private let service: String
     private let account = "happyclaw.primary.credentials"
 

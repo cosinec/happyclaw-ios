@@ -41,6 +41,18 @@ jobs:
         working-directory: Packages/HappyClawKit
         run: swift test --enable-code-coverage
 
+      - name: Run HappyClawCore unit tests
+        working-directory: Packages/HappyClawCore
+        run: swift test
+
+      - name: Run HappyClawDesignSystem token & WCAG contrast tests
+        working-directory: Packages/HappyClawDesignSystem
+        run: swift test
+
+      - name: Run HappyClawFeatures unit tests
+        working-directory: Packages/HappyClawFeatures
+        run: swift test
+
   ios-build-and-test:
     name: Xcode 27 Build & iOS Tests
     runs-on: xcode-27

@@ -1,0 +1,744 @@
+import Foundation
+
+/// Full-domain REST API extensions mirroring HappyClaw Web backend routes (`/api/*`).
+/// Keep each domain grouped to maintain 1:1 parity when new Web routes ship.
+public extension HappyClawAPIClient {
+    // MARK: - Workspaces & Chat Extended
+
+    func createWorkspace(
+        name: String,
+        folder: String? = nil,
+        executionMode: String = "host",
+        agentProfileId: String? = nil
+    ) async throws -> WorkspaceGroup {
+        struct CreateWorkspaceBody: Encodable {
+            let name: String
+            let execution_mode: String
+            let agent_profile_id: String?
+        }
+        struct RawCreatedGroup: Decodable {
+            let name: String
+            let folder: String
+            let added_at: String?
+            let interaction_mode: String?
+            let work_mode: String?
+            let kind: String?
+            let is_home: Bool?
+            let is_my_home: Bool?
+            let execution_mode: String?
+            let agent_profile_name: String?
+            let agent_profile_avatar_emoji: String?
+            let pinned_at: String?
+            let lastMessageTime: String?
+            let read_only: Bool?
+        }
+        struct Envelope: Decodable {
+            let success: Bool?
+            let jid: String?
+            let group: RawCreatedGroup?
+        }
+        let env: Envelope = try await request(
+            "POST",
+            path: "/api/groups",
+            body: CreateWorkspaceBody(
+                name: name,
+                execution_mode: executionMode,
+                agent_profile_id: agentProfileId
+            )
+        )
+        let jid = env.jid ?? "web:\(UUID().uuidString.lowercased())"
+        if let raw = env.group {
+            return WorkspaceGroup(
+                jid: jid,
+                name: raw.name,
+                folder: raw.folder,
+                addedAt: raw.added_at,
+                interactionMode: raw.interaction_mode,
+                workMode: raw.work_mode,
+                kind: raw.kind,
+                isHome: raw.is_home,
+                isMyHome: raw.is_my_home,
+                executionMode: raw.execution_mode,
+                agentProfileName: raw.agent_profile_name,
+                agentProfileAvatarEmoji: raw.agent_profile_avatar_emoji,
+                pinnedAt: raw.pinned_at,
+                lastMessageTime: raw.lastMessageTime,
+                readOnly: raw.read_only
+            )
+        }
+        return WorkspaceGroup(
+            jid: jid,
+            name: name,
+            folder: folder ?? name,
+            executionMode: executionMode
+        )
+    }
+
+    func renameWorkspace(jid: String, name: String) async throws {
+        struct Body: Encodable { let name: String }
+        struct Ack: Decodable { let success: Bool? }
+        let encoded = encodePathSegment(jid)
+        let _: Ack = try await request("PATCH", path: "/api/groups/\(encoded)", body: Body(name: name))
+    }
+
+    func deleteWorkspace(jid: String) async throws {
+        struct Ack: Decodable { let success: Bool? }
+        let encoded = encodePathSegment(jid)
+        let _: Ack = try await request("DELETE", path: "/api/groups/\(encoded)")
+    }
+
+    func renameSession(workspaceJid: String, sessionId: String, name: String) async throws {
+        struct Body: Encodable { let name: String }
+        struct Ack: Decodable { let success: Bool? }
+        let encodedWs = encodePathSegment(workspaceJid)
+        let encodedSid = encodePathSegment(sessionId)
+        let _: Ack = try await request(
+            "PATCH",
+            path: "/api/groups/\(encodedWs)/agents/\(encodedSid)",
+            body: Body(name: name)
+        )
+    }
+
+    func deleteSession(workspaceJid: String, sessionId: String) async throws {
+        struct Ack: Decodable { let success: Bool? }
+        let encodedWs = encodePathSegment(workspaceJid)
+        let encodedSid = encodePathSegment(sessionId)
+        let _: Ack = try await request(
+            "DELETE",
+            path: "/api/groups/\(encodedWs)/agents/\(encodedSid)"
+        )
+    }
+
+    func resetSession(workspaceJid: String, sessionId: String) async throws {
+        struct Body: Encodable { let agentId: String }
+        struct Ack: Decodable { let success: Bool? }
+        let encoded = encodePathSegment(workspaceJid)
+        let _: Ack = try await request(
+            "POST",
+            path: "/api/groups/\(encoded)/reset-session",
+            body: Body(agentId: sessionId)
+        )
+    }
+
+    func fetchModelOptions(workspaceJid: String) async throws -> [ModelOptionItem] {
+        let encoded = encodePathSegment(workspaceJid)
+        let env: RawModelSelectionEnvelope = try await request("GET", path: "/api/groups/\(encoded)/model-options")
+        return Self.flattenModelOptions(env.options ?? [])
+    }
+
+    func fetchModelSelection(workspaceJid: String, sessionId: String) async throws -> SessionModelSelectionState {
+        let encoded = encodePathSegment(workspaceJid)
+        let env: RawModelSelectionEnvelope = try await request(
+            "GET",
+            path: "/api/groups/\(encoded)/model-selection",
+            queryItems: [URLQueryItem(name: "agentId", value: sessionId)]
+        )
+        return SessionModelSelectionState(
+            selectedModelConfigId: env.selectedModelConfigId,
+            selectedModel: env.selectedModel,
+            selectedEffort: env.selectedEffort,
+            defaultModelConfigId: env.default?.modelConfigId,
+            defaultModel: env.default?.model,
+            defaultEffort: env.default?.effort,
+            options: Self.flattenModelOptions(env.options ?? [])
+        )
+    }
+
+    func updateModelSelection(
+        workspaceJid: String,
+        sessionId: String,
+        modelConfigId: String?,
+        model: String?,
+        effort: String? = nil
+    ) async throws -> SessionModelSelectionState {
+        struct Body: Encodable {
+            let agentId: String
+            let modelConfigId: String?
+            let model: String?
+            let effort: String?
+
+            enum CodingKeys: String, CodingKey {
+                case agentId, modelConfigId, model, effort
+            }
+
+            func encode(to encoder: Encoder) throws {
+                var container = encoder.container(keyedBy: CodingKeys.self)
+                try container.encode(agentId, forKey: .agentId)
+                // Always encode explicit null when resetting to default so Zod nullable() accepts it.
+                if let modelConfigId {
+                    try container.encode(modelConfigId, forKey: .modelConfigId)
+                } else {
+                    try container.encodeNil(forKey: .modelConfigId)
+                }
+                if let model {
+                    try container.encode(model, forKey: .model)
+                } else {
+                    try container.encodeNil(forKey: .model)
+                }
+                if let effort {
+                    try container.encode(effort, forKey: .effort)
+                } else {
+                    try container.encodeNil(forKey: .effort)
+                }
+            }
+        }
+        let encoded = encodePathSegment(workspaceJid)
+        let env: RawModelSelectionEnvelope = try await request(
+            "PUT",
+            path: "/api/groups/\(encoded)/model-selection",
+            body: Body(agentId: sessionId, modelConfigId: modelConfigId, model: model, effort: effort)
+        )
+        return SessionModelSelectionState(
+            selectedModelConfigId: env.selectedModelConfigId,
+            selectedModel: env.selectedModel,
+            selectedEffort: env.selectedEffort,
+            defaultModelConfigId: env.default?.modelConfigId,
+            defaultModel: env.default?.model,
+            defaultEffort: env.default?.effort,
+            options: Self.flattenModelOptions(env.options ?? [])
+        )
+    }
+
+    func clearHistory(workspaceJid: String, sessionId: String) async throws {
+        struct Body: Encodable { let agentId: String }
+        struct Ack: Decodable { let success: Bool? }
+        let encoded = encodePathSegment(workspaceJid)
+        let _: Ack = try await request(
+            "POST",
+            path: "/api/groups/\(encoded)/clear-history",
+            body: Body(agentId: sessionId)
+        )
+    }
+
+    // MARK: - Agent Profiles (/api/agent-profiles)
+
+    func fetchAgentProfiles() async throws -> [AgentProfile] {
+        struct Envelope: Decodable {
+            let profiles: [AgentProfile]?
+            let items: [AgentProfile]?
+        }
+        let env: Envelope = try await request("GET", path: "/api/agent-profiles")
+        return env.profiles ?? env.items ?? []
+    }
+
+    // MARK: - Automations & Work Items (/api/automations, /api/work-items)
+
+    func fetchAutomations() async throws -> [AutomationItem] {
+        struct Envelope: Decodable {
+            let automations: [AutomationItem]?
+            let items: [AutomationItem]?
+        }
+        let env: Envelope = try await request("GET", path: "/api/automations")
+        return env.automations ?? env.items ?? []
+    }
+
+    func pauseAutomation(id: String) async throws {
+        struct Ack: Decodable { let success: Bool? }
+        let encoded = encodePathSegment(id)
+        let _: Ack = try await request("POST", path: "/api/automations/\(encoded)/pause")
+    }
+
+    func resumeAutomation(id: String) async throws {
+        struct Ack: Decodable { let success: Bool? }
+        let encoded = encodePathSegment(id)
+        let _: Ack = try await request("POST", path: "/api/automations/\(encoded)/resume")
+    }
+
+    func runAutomationNow(id: String) async throws {
+        struct Ack: Decodable { let success: Bool? }
+        let encoded = encodePathSegment(id)
+        let _: Ack = try await request("POST", path: "/api/automations/\(encoded)/run")
+    }
+
+    func fetchAutomationRuns(id: String) async throws -> [AutomationRunRecord] {
+        struct Envelope: Decodable {
+            let runs: [AutomationRunRecord]?
+        }
+        let encoded = encodePathSegment(id)
+        let env: Envelope = try await request("GET", path: "/api/automations/\(encoded)/runs")
+        return env.runs ?? []
+    }
+
+    func fetchWorkItems() async throws -> [WorkItem] {
+        struct RawItem: Decodable {
+            let id: String
+            let title: String?
+            let subject: String?
+            let status: String?
+            let workspaceName: String?
+            let summary: String?
+            let updatedAt: String?
+        }
+        struct Envelope: Decodable {
+            let items: [RawItem]?
+            let workItems: [RawItem]?
+        }
+        let env: Envelope = try await request(
+            "GET",
+            path: "/api/work-items",
+            queryItems: [URLQueryItem(name: "needs", value: "me")]
+        )
+        return (env.items ?? env.workItems ?? []).map {
+            WorkItem(
+                id: $0.id,
+                title: $0.title ?? $0.subject ?? "未命名工作项",
+                status: $0.status ?? "open",
+                workspaceName: $0.workspaceName,
+                summary: $0.summary,
+                updatedAt: $0.updatedAt
+            )
+        }
+    }
+
+    // MARK: - Workspace Memory (/api/memory)
+
+    func fetchMemoryItems(workspaceJid: String, query: String? = nil) async throws -> [WorkspaceMemoryItem] {
+        struct SearchHit: Decodable {
+            let item: WorkspaceMemoryItem
+        }
+        struct Envelope: Decodable {
+            let items: [WorkspaceMemoryItem]?
+            let hits: [SearchHit]?
+        }
+        let encoded = encodePathSegment(workspaceJid)
+        if let query, !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            let env: Envelope = try await request(
+                "GET",
+                path: "/api/memory/workspaces/\(encoded)/items/search",
+                queryItems: [URLQueryItem(name: "q", value: query)]
+            )
+            if let hits = env.hits {
+                return hits.map(\.item)
+            }
+            return env.items ?? []
+        }
+        let env: Envelope = try await request("GET", path: "/api/memory/workspaces/\(encoded)/items")
+        return env.items ?? []
+    }
+
+    func createMemoryItem(workspaceJid: String, kind: MemoryKind, title: String, content: String) async throws -> WorkspaceMemoryItem {
+        struct Body: Encodable {
+            let kind: String
+            let title: String
+            let content: String
+        }
+        struct Envelope: Decodable {
+            let item: WorkspaceMemoryItem?
+        }
+        let encoded = encodePathSegment(workspaceJid)
+        let env: Envelope = try await request(
+            "POST",
+            path: "/api/memory/workspaces/\(encoded)/items",
+            body: Body(kind: kind.rawValue, title: title, content: content)
+        )
+        return env.item ?? WorkspaceMemoryItem(
+            id: UUID().uuidString,
+            kind: kind,
+            title: title,
+            content: content
+        )
+    }
+
+    func updateMemoryItem(
+        workspaceJid: String,
+        itemId: String,
+        expectedRevision: Int,
+        title: String? = nil,
+        content: String? = nil
+    ) async throws -> WorkspaceMemoryItem {
+        struct Body: Encodable {
+            let expectedRevision: Int
+            let title: String?
+            let content: String?
+        }
+        struct Envelope: Decodable {
+            let item: WorkspaceMemoryItem
+        }
+        let encodedWs = encodePathSegment(workspaceJid)
+        let encodedId = encodePathSegment(itemId)
+        let env: Envelope = try await request(
+            "PATCH",
+            path: "/api/memory/workspaces/\(encodedWs)/items/\(encodedId)",
+            body: Body(expectedRevision: expectedRevision, title: title, content: content)
+        )
+        return env.item
+    }
+
+    func forgetMemoryItem(workspaceJid: String, itemId: String, expectedRevision: Int, reason: String? = nil) async throws {
+        struct Body: Encodable {
+            let expectedRevision: Int
+            let reason: String?
+        }
+        struct Ack: Decodable {
+            let storeRevision: Int?
+        }
+        let encodedWs = encodePathSegment(workspaceJid)
+        let encodedId = encodePathSegment(itemId)
+        let _: Ack = try await request(
+            "DELETE",
+            path: "/api/memory/workspaces/\(encodedWs)/items/\(encodedId)",
+            body: Body(expectedRevision: expectedRevision, reason: reason)
+        )
+    }
+
+    // MARK: - Capabilities (Skills, MCP, Plugins, Channels)
+
+    func fetchSkills() async throws -> [SkillItem] {
+        struct RawSkill: Decodable {
+            let id: String
+            let name: String?
+            let description: String?
+            let source: String?
+            let enabled: Bool?
+        }
+        struct Envelope: Decodable {
+            let skills: [RawSkill]?
+            let items: [RawSkill]?
+        }
+        let env: Envelope = try await request("GET", path: "/api/skills")
+        return (env.skills ?? env.items ?? []).map {
+            SkillItem(
+                id: $0.id,
+                name: $0.name ?? $0.id,
+                description: $0.description,
+                source: $0.source,
+                enabled: $0.enabled ?? true
+            )
+        }
+    }
+
+    func toggleSkill(id: String, enabled: Bool) async throws {
+        struct Body: Encodable { let enabled: Bool }
+        struct Ack: Decodable { let success: Bool? }
+        let encoded = encodePathSegment(id)
+        let _: Ack = try await request("PATCH", path: "/api/skills/\(encoded)", body: Body(enabled: enabled))
+    }
+
+    func fetchMcpServers() async throws -> [McpServerItem] {
+        struct RawMcp: Decodable {
+            let id: String
+            let name: String?
+            let transport: String?
+            let type: String?
+            let status: String?
+            let enabled: Bool?
+            let runtimeAvailable: Bool?
+            let toolCount: Int?
+        }
+        struct Envelope: Decodable {
+            let servers: [RawMcp]?
+            let items: [RawMcp]?
+        }
+        let env: Envelope = try await request("GET", path: "/api/mcp-servers")
+        return (env.servers ?? env.items ?? []).map { raw in
+            let isEnabled = raw.enabled ?? true
+            let resolvedStatus: String?
+            if let explicit = raw.status {
+                resolvedStatus = explicit
+            } else if !isEnabled {
+                resolvedStatus = "disabled"
+            } else if let available = raw.runtimeAvailable {
+                resolvedStatus = available ? "connected" : "unavailable"
+            } else {
+                resolvedStatus = "connected"
+            }
+            return McpServerItem(
+                id: raw.id,
+                name: raw.name ?? raw.id,
+                transport: raw.transport ?? raw.type,
+                status: resolvedStatus,
+                enabled: isEnabled,
+                toolCount: raw.toolCount
+            )
+        }
+    }
+
+    func toggleMcpServer(id: String, enabled: Bool) async throws {
+        struct Body: Encodable { let enabled: Bool }
+        struct Ack: Decodable { let success: Bool? }
+        let encoded = encodePathSegment(id)
+        let _: Ack = try await request("PATCH", path: "/api/mcp-servers/\(encoded)", body: Body(enabled: enabled))
+    }
+
+    func fetchPlugins() async throws -> [PluginItem] {
+        struct RawPlugin: Decodable {
+            let id: String?
+            let fullId: String?
+            let name: String?
+            let marketplace: String?
+            let description: String?
+            let enabled: Bool?
+        }
+        struct Envelope: Decodable {
+            let plugins: [RawPlugin]?
+        }
+        let env: Envelope = try await request("GET", path: "/api/plugins")
+        return (env.plugins ?? []).compactMap { item in
+            guard let id = item.fullId ?? item.id else { return nil }
+            return PluginItem(
+                id: id,
+                name: item.name ?? id,
+                marketplace: item.marketplace,
+                description: item.description,
+                enabled: item.enabled ?? true
+            )
+        }
+    }
+
+    func fetchChannelAccounts() async throws -> [ChannelAccountItem] {
+        struct RawChannel: Decodable {
+            let id: String
+            let provider: String?
+            let channelType: String?
+            let name: String?
+            let status: String?
+            let enabled: Bool?
+            let pairedCount: Int?
+        }
+        struct Envelope: Decodable {
+            let accounts: [RawChannel]?
+            let items: [RawChannel]?
+        }
+        let env: Envelope = try await request("GET", path: "/api/channel-accounts")
+        return (env.accounts ?? env.items ?? []).map {
+            ChannelAccountItem(
+                id: $0.id,
+                provider: $0.provider ?? $0.channelType ?? "im",
+                name: $0.name ?? $0.id,
+                status: $0.status ?? "connected",
+                enabled: $0.enabled ?? true,
+                pairedCount: $0.pairedCount ?? 0
+            )
+        }
+    }
+
+    // MARK: - Observability (Usage, Billing, Monitor)
+
+    func fetchUsageSummary() async throws -> UsageSummary {
+        struct NestedSummary: Decodable {
+            let inputTokens: Int?
+            let outputTokens: Int?
+            let totalTokens: Int?
+            let totalInputTokens: Int?
+            let totalOutputTokens: Int?
+            let cacheReadTokens: Int?
+            let cacheCreationTokens: Int?
+            let runCount: Int?
+            let totalMessages: Int?
+            let totalCostUSD: Double?
+            let providerEstimatedCostUSD: Double?
+        }
+        struct RawBreakdownRow: Decodable {
+            let model: String?
+            let input_tokens: Int?
+            let output_tokens: Int?
+            let cost_usd: Double?
+            let provider_estimated_cost_usd: Double?
+        }
+        struct RawUsage: Decodable {
+            let totalTokens: Int?
+            let totalRequests: Int?
+            let cacheHitRate: Double?
+            let estimatedCostUSD: Double?
+            let byModel: [UsageModelStat]?
+            let summary: NestedSummary?
+            let breakdown: [RawBreakdownRow]?
+        }
+        let raw: RawUsage = try await request("GET", path: "/api/usage/stats")
+        if let s = raw.summary {
+            let inTok = s.totalInputTokens ?? s.inputTokens ?? 0
+            let outTok = s.totalOutputTokens ?? s.outputTokens ?? 0
+            let cacheRead = s.cacheReadTokens ?? 0
+            let cacheCreate = s.cacheCreationTokens ?? 0
+            let denom = inTok + cacheRead + cacheCreate
+            let hitRate = denom > 0 ? Double(cacheRead) / Double(denom) : raw.cacheHitRate
+
+            var byModelMap: [String: (input: Int, output: Int, cost: Double)] = [:]
+            for row in raw.breakdown ?? [] {
+                guard let name = row.model, !name.isEmpty else { continue }
+                let prev = byModelMap[name] ?? (0, 0, 0)
+                byModelMap[name] = (
+                    prev.input + (row.input_tokens ?? 0),
+                    prev.output + (row.output_tokens ?? 0),
+                    prev.cost + (row.cost_usd ?? row.provider_estimated_cost_usd ?? 0)
+                )
+            }
+            let aggregatedModels = byModelMap.map { name, stats in
+                UsageModelStat(
+                    model: name,
+                    inputTokens: stats.input,
+                    outputTokens: stats.output,
+                    costUSD: stats.cost > 0 ? stats.cost : nil
+                )
+            }
+            .sorted { $0.totalTokens > $1.totalTokens }
+
+            return UsageSummary(
+                totalTokens: s.totalTokens ?? (inTok + outTok),
+                totalRequests: s.runCount ?? s.totalMessages ?? 0,
+                cacheHitRate: hitRate,
+                estimatedCostUSD: s.totalCostUSD ?? s.providerEstimatedCostUSD,
+                byModel: aggregatedModels.isEmpty ? (raw.byModel ?? []) : aggregatedModels
+            )
+        }
+        return UsageSummary(
+            totalTokens: raw.totalTokens ?? 0,
+            totalRequests: raw.totalRequests ?? 0,
+            cacheHitRate: raw.cacheHitRate,
+            estimatedCostUSD: raw.estimatedCostUSD,
+            byModel: raw.byModel ?? []
+        )
+    }
+
+    func fetchMonitorStatus() async throws -> MonitorSystemStatus {
+        struct RawGroupLane: Decodable {
+            let active: Bool?
+        }
+        struct RawVersions: Decodable {
+            let host: String?
+            let container: String?
+            let latest: String?
+        }
+        struct RawStatus: Decodable {
+            let ok: Bool?
+            let healthy: Bool?
+            let version: String?
+            let activeSessions: Int?
+            let activeTotal: Int?
+            let activeHostProcesses: Int?
+            let activeContainers: Int?
+            let queueLength: Int?
+            let uptime: Int?
+            let uptimeDisplay: String?
+            let groups: [RawGroupLane]?
+            let claudeCodeVersions: RawVersions?
+        }
+        let raw: RawStatus = try await request("GET", path: "/api/status")
+        let inferredActiveSessions = raw.activeSessions
+            ?? raw.activeTotal
+            ?? (raw.groups?.filter { $0.active == true }.count ?? 0)
+        let formattedUptime: String
+        if let display = raw.uptimeDisplay, !display.isEmpty {
+            formattedUptime = display
+        } else if let seconds = raw.uptime, seconds >= 0 {
+            let days = seconds / 86_400
+            let hours = (seconds % 86_400) / 3_600
+            let mins = (seconds % 3_600) / 60
+            if days > 0 {
+                formattedUptime = "\(days)天 \(hours)小时 \(mins)分"
+            } else if hours > 0 {
+                formattedUptime = "\(hours)小时 \(mins)分"
+            } else {
+                formattedUptime = "\(mins)分钟"
+            }
+        } else if let q = raw.queueLength {
+            formattedUptime = "队列等待 \(q)"
+        } else {
+            formattedUptime = "运行正常"
+        }
+        let resolvedVersion = raw.version
+            ?? raw.claudeCodeVersions?.host
+            ?? raw.claudeCodeVersions?.latest
+            ?? "HappyClaw"
+        return MonitorSystemStatus(
+            healthy: raw.healthy ?? raw.ok ?? true,
+            version: resolvedVersion,
+            activeSessions: inferredActiveSessions,
+            activeContainers: raw.activeContainers ?? 0,
+            uptimeDisplay: formattedUptime
+        )
+    }
+
+    // MARK: - Model Options Decoding Helpers
+
+    private static func flattenModelOptions(_ rawOptions: [RawModelProviderOption]) -> [ModelOptionItem] {
+        var result: [ModelOptionItem] = []
+        for provider in rawOptions {
+            guard provider.usable != false else { continue }
+            let configId = provider.id
+            let providerName = provider.name ?? provider.id ?? "默认连接"
+
+            if let codex = provider.codex, !codex.models.isEmpty {
+                for entry in codex.models {
+                    result.append(ModelOptionItem(
+                        model: entry.value,
+                        displayName: entry.label ?? entry.value,
+                        provider: providerName,
+                        modelConfigId: configId,
+                        efforts: entry.efforts ?? [],
+                        defaultEffort: entry.defaultEffort ?? codex.defaultEffort,
+                        usable: true
+                    ))
+                }
+            } else if let models = provider.models, !models.isEmpty {
+                for entry in models {
+                    result.append(ModelOptionItem(
+                        model: entry.id,
+                        displayName: entry.displayName ?? entry.id,
+                        provider: providerName,
+                        modelConfigId: configId,
+                        efforts: entry.efforts ?? [],
+                        defaultEffort: entry.defaultEffort,
+                        usable: true
+                    ))
+                }
+            } else if let defaultModel = provider.model, !defaultModel.isEmpty {
+                result.append(ModelOptionItem(
+                    model: defaultModel,
+                    displayName: defaultModel,
+                    provider: providerName,
+                    modelConfigId: configId,
+                    efforts: [],
+                    defaultEffort: nil,
+                    usable: true
+                ))
+            }
+        }
+        return result
+    }
+}
+
+private struct RawModelSelectionDefault: Decodable {
+    let source: String?
+    let modelConfigId: String?
+    let model: String?
+    let effort: String?
+}
+
+private struct RawConnectionModelChoice: Decodable {
+    let id: String
+    let displayName: String?
+    let efforts: [String]?
+    let defaultEffort: String?
+}
+
+private struct RawCodexModelChoice: Decodable {
+    let value: String
+    let label: String?
+    let efforts: [String]?
+    let defaultEffort: String?
+}
+
+private struct RawCodexSelectionView: Decodable {
+    let defaultModel: String?
+    let defaultEffort: String?
+    let models: [RawCodexModelChoice]
+}
+
+private struct RawModelProviderOption: Decodable {
+    let id: String?
+    let name: String?
+    let kind: String?
+    let model: String?
+    let usable: Bool?
+    let models: [RawConnectionModelChoice]?
+    let codex: RawCodexSelectionView?
+}
+
+private struct RawModelSelectionEnvelope: Decodable {
+    let selectedModelConfigId: String?
+    let selectedModel: String?
+    let selectedEffort: String?
+    let `default`: RawModelSelectionDefault?
+    let options: [RawModelProviderOption]?
+}
