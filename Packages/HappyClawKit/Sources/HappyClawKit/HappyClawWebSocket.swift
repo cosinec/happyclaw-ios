@@ -23,14 +23,32 @@ protocol WebSocketTransport: Sendable {
 }
 
 private final class URLSessionWebSocketTransport: NSObject, URLSessionWebSocketDelegate, WebSocketTransport, @unchecked Sendable {
+    private let ownedSession: URLSession?
     private let task: URLSessionWebSocketTask
     private let lock = NSLock()
     private var openContinuation: CheckedContinuation<Void, any Error>?
     private var openResult: Result<Void, any Error>?
 
-    init(task: URLSessionWebSocketTask) {
-        self.task = task
-        super.init()
+    init(request: URLRequest, customSession: URLSession? = nil) {
+        if let customSession {
+            self.ownedSession = nil
+            let task = customSession.webSocketTask(with: request)
+            task.maximumMessageSize = 16 * 1024 * 1024
+            self.task = task
+            super.init()
+            task.delegate = self
+        } else {
+            let config = URLSessionConfiguration.ephemeral
+            config.httpShouldSetCookies = false
+            config.httpCookieAcceptPolicy = .never
+            let session = URLSession(configuration: config)
+            self.ownedSession = session
+            let task = session.webSocketTask(with: request)
+            task.maximumMessageSize = 16 * 1024 * 1024
+            self.task = task
+            super.init()
+            task.delegate = self
+        }
     }
 
     func open() async throws {
@@ -39,7 +57,6 @@ private final class URLSessionWebSocketTransport: NSObject, URLSessionWebSocketD
                 if let immediate = registerOpenContinuation(continuation) {
                     continuation.resume(with: immediate)
                 } else {
-                    task.delegate = self
                     task.resume()
                 }
             }
@@ -66,6 +83,7 @@ private final class URLSessionWebSocketTransport: NSObject, URLSessionWebSocketD
 
     func close() {
         task.cancel(with: .goingAway, reason: nil)
+        ownedSession?.invalidateAndCancel()
         finishOpen(with: .failure(CancellationError()))
     }
 
@@ -133,11 +151,11 @@ public actor HappyClawWebSocketClient {
     private var isStopped = false
     private var connectionGeneration: UInt64 = 0
 
-    public init(baseURL: URL, sessionToken: String, session: URLSession = .shared) {
+    public init(baseURL: URL, sessionToken: String, session: URLSession? = nil) {
         self.baseURL = baseURL
         self.sessionToken = sessionToken
         self.transportFactory = { request in
-            URLSessionWebSocketTransport(task: session.webSocketTask(with: request))
+            URLSessionWebSocketTransport(request: request, customSession: session)
         }
         self.sleepHandler = { seconds in
             try await Task.sleep(nanoseconds: seconds * 1_000_000_000)
@@ -209,8 +227,12 @@ public actor HappyClawWebSocketClient {
             }
 
             var request = URLRequest(url: wsURL)
-            request.setValue("Bearer \(sessionToken)", forHTTPHeaderField: "Authorization")
-            request.setValue("HappyClaw-iOS/0.1", forHTTPHeaderField: "User-Agent")
+            request.httpShouldHandleCookies = false
+            HappyClawAPIClient.applyAuthHeader(token: sessionToken, to: &request)
+            if let origin = HappyClawAPIClient.originHeader(for: baseURL) {
+                request.setValue(origin, forHTTPHeaderField: "Origin")
+            }
+            request.setValue("HappyClaw-iOS/0.2", forHTTPHeaderField: "User-Agent")
 
             let transport = transportFactory(request)
             activeTransport = transport
@@ -280,9 +302,16 @@ public actor HappyClawWebSocketClient {
             return nil
         }
 
-        let chatJid = (json["chatJid"] as? String)
+        let rawChatJid = (json["chatJid"] as? String)
             ?? (json["chat_jid"] as? String)
             ?? ""
+        let agentId = json["agentId"] as? String
+        let chatJid: String
+        if let agentId, !agentId.isEmpty, !rawChatJid.isEmpty, !rawChatJid.contains("#agent:") {
+            chatJid = SessionAddress.runtimeJid(workspaceJid: rawChatJid, sessionId: agentId)
+        } else {
+            chatJid = rawChatJid
+        }
 
         switch type {
         case "new_message":
@@ -291,7 +320,15 @@ public actor HappyClawWebSocketClient {
                   let msg = try? JSONDecoder().decode(ChatMessage.self, from: msgData) else {
                 return nil
             }
-            return .newMessage(chatJid: chatJid.isEmpty ? msg.chatJid : chatJid, message: msg)
+            let effectiveJid: String
+            if !chatJid.isEmpty {
+                effectiveJid = chatJid
+            } else if let agentId, !agentId.isEmpty, !msg.chatJid.contains("#agent:") {
+                effectiveJid = SessionAddress.runtimeJid(workspaceJid: msg.chatJid, sessionId: agentId)
+            } else {
+                effectiveJid = msg.chatJid
+            }
+            return .newMessage(chatJid: effectiveJid, message: msg)
 
         case "agent_reply":
             let text = (json["text"] as? String) ?? ""

@@ -277,14 +277,24 @@ public struct WorkspaceFileEntry: Codable, Sendable, Identifiable, Equatable {
 }
 
 public struct SessionModelSummary: Sendable, Equatable {
+    public let modelConfigId: String?
     public let connectionName: String?
     public let model: String
     public let effort: String?
+    public let isCustomSelection: Bool
 
-    public init(connectionName: String?, model: String, effort: String? = nil) {
+    public init(
+        modelConfigId: String? = nil,
+        connectionName: String?,
+        model: String,
+        effort: String? = nil,
+        isCustomSelection: Bool = false
+    ) {
+        self.modelConfigId = modelConfigId
         self.connectionName = connectionName
         self.model = model
         self.effort = effort
+        self.isCustomSelection = isCustomSelection
     }
 }
 

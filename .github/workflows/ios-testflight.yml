@@ -81,6 +81,18 @@ jobs:
         working-directory: Packages/HappyClawKit
         run: swift test
 
+      - name: Run HappyClawCore unit tests
+        working-directory: Packages/HappyClawCore
+        run: swift test
+
+      - name: Run HappyClawDesignSystem token & WCAG contrast tests
+        working-directory: Packages/HappyClawDesignSystem
+        run: swift test
+
+      - name: Run HappyClawFeatures unit tests
+        working-directory: Packages/HappyClawFeatures
+        run: swift test
+
       - name: Resolve version and TestFlight changelog
         env:
           RELEASE_TAG: ${{ github.event.release.tag_name }}

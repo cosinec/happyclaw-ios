@@ -1,0 +1,101 @@
+import SwiftUI
+import HappyClawCore
+import HappyClawDesignTokens
+
+public extension Color {
+    init(token: RGBColorToken) {
+        self.init(.sRGB, red: token.red, green: token.green, blue: token.blue, opacity: token.alpha)
+    }
+}
+
+/// Resolved SwiftUI palette injected into the view tree via `@Environment(\.hcPalette)`.
+public struct HappyClawPalette: Sendable, Equatable {
+    public let tokens: HappyClawColorTokens
+    public let scheme: HappyClawColorScheme
+    public let useAnthropicSerif: Bool
+
+    public init(scheme: HappyClawColorScheme, isDark: Bool, useAnthropicSerif: Bool) {
+        self.scheme = scheme
+        self.tokens = HappyClawColorTokens.resolve(scheme: scheme, isDark: isDark)
+        self.useAnthropicSerif = useAnthropicSerif
+    }
+
+    public var canvas: Color { Color(token: tokens.canvas) }
+    public var surface: Color { Color(token: tokens.surface) }
+    public var elevated: Color { Color(token: tokens.elevated) }
+    public var userBubble: Color { Color(token: tokens.userBubble) }
+    public var accent: Color { Color(token: tokens.accent) }
+    public var accentSoft: Color { Color(token: tokens.accentSoft) }
+    public var textPrimary: Color { Color(token: tokens.textPrimary) }
+    public var textSecondary: Color { Color(token: tokens.textSecondary) }
+    public var textMuted: Color { Color(token: tokens.textMuted) }
+    public var border: Color { Color(token: tokens.border) }
+    public var success: Color { Color(token: tokens.success) }
+    public var warning: Color { Color(token: tokens.warning) }
+    public var danger: Color { Color(token: tokens.danger) }
+    public var isDark: Bool { tokens.isDark }
+
+    /// Foreground color used on top of solid `accent` fills (handles dark monochrome white accent).
+    public var onAccent: Color {
+        (scheme == .neutral && isDark) ? Color(token: RGBColorToken(hex: "#0C0C0E")) : .white
+    }
+
+    /// Reading font for assistant prose: optional Anthropic-style serif typography.
+    public func proseFont(size: CGFloat = 16) -> Font {
+        if useAnthropicSerif {
+            return .system(size: size, weight: .regular, design: .serif)
+        }
+        return .system(size: size, weight: .regular, design: .default)
+    }
+}
+
+private struct HappyClawPaletteKey: EnvironmentKey {
+    static let defaultValue = HappyClawPalette(scheme: .orange, isDark: false, useAnthropicSerif: false)
+}
+
+public extension EnvironmentValues {
+    var hcPalette: HappyClawPalette {
+        get { self[HappyClawPaletteKey.self] }
+        set { self[HappyClawPaletteKey.self] = newValue }
+    }
+}
+
+/// Applies the active HappyClaw palette & optional color scheme override to a root view.
+public struct HappyClawThemeContainer<Content: View>: View {
+    @Environment(\.colorScheme) private var systemColorScheme
+    let preferences: AppearancePreferences
+    @ViewBuilder let content: () -> Content
+
+    public init(preferences: AppearancePreferences, @ViewBuilder content: @escaping () -> Content) {
+        self.preferences = preferences
+        self.content = content
+    }
+
+    private var effectiveIsDark: Bool {
+        switch preferences.appearanceMode {
+        case .system: return systemColorScheme == .dark
+        case .light: return false
+        case .dark: return true
+        }
+    }
+
+    private var preferredScheme: ColorScheme? {
+        switch preferences.appearanceMode {
+        case .system: return nil
+        case .light: return .light
+        case .dark: return .dark
+        }
+    }
+
+    public var body: some View {
+        let palette = HappyClawPalette(
+            scheme: preferences.colorScheme,
+            isDark: effectiveIsDark,
+            useAnthropicSerif: preferences.useAnthropicSerif
+        )
+        content()
+            .environment(\.hcPalette, palette)
+            .tint(palette.accent)
+            .preferredColorScheme(preferredScheme)
+    }
+}
