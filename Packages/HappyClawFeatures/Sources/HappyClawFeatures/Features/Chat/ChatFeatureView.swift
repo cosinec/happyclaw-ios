@@ -78,6 +78,7 @@ struct ChatFeatureView: View {
                 .frame(maxWidth: .infinity)
             }
             .background(palette.canvas.ignoresSafeArea())
+            .hcSoftScrollEdge()
             .scrollDismissesKeyboard(.interactively)
             .onChange(of: store.activeMessages.last?.id) { _, lastId in
                 if let lastId {
@@ -91,14 +92,39 @@ struct ChatFeatureView: View {
                     proxy.scrollTo("streaming-turn", anchor: .bottom)
                 }
             }
-        }
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            GlassChatComposer()
-                .frame(maxWidth: 860)
-                .padding(.horizontal, horizontalPadding)
-                .padding(.top, 6)
-                .padding(.bottom, 8)
-                .frame(maxWidth: .infinity)
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                HCGlassEffectGroup(spacing: 10) {
+                    VStack(alignment: .trailing, spacing: 10) {
+                        if !store.activeMessages.isEmpty || store.activeReducer.isStreaming {
+                            Button {
+                                withAnimation(.easeOut(duration: 0.25)) {
+                                    if store.activeReducer.isStreaming {
+                                        proxy.scrollTo("streaming-turn", anchor: .bottom)
+                                    } else if let lastId = store.activeMessages.last?.id {
+                                        proxy.scrollTo(lastId, anchor: .bottom)
+                                    }
+                                }
+                            } label: {
+                                Image(systemName: "chevron.down")
+                                    .font(.system(size: 14, weight: .semibold))
+                                    .foregroundStyle(palette.textPrimary)
+                                    .frame(width: 36, height: 36)
+                                    .contentShape(Circle())
+                            }
+                            .buttonStyle(.plain)
+                            .hcLiquidGlass(in: Circle(), interactive: true)
+                            .accessibilityLabel("滚动到最新消息")
+                        }
+
+                        GlassChatComposer()
+                    }
+                    .frame(maxWidth: 860)
+                    .padding(.horizontal, horizontalPadding)
+                    .padding(.top, 4)
+                    .padding(.bottom, 6)
+                    .frame(maxWidth: .infinity)
+                }
+            }
         }
         .navigationTitle(store.selectedSession?.name ?? "HappyClaw")
         #if os(iOS)

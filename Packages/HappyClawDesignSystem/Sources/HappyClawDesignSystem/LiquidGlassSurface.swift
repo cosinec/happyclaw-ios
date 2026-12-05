@@ -97,14 +97,40 @@ public struct HCLiquidGlassModifier<S: Shape>: ViewModifier {
 public enum HCConcentricRadius: Sendable {
     case medium   // minimum 18pt
     case large    // minimum 22pt
-    case composer // minimum 24pt
+    case composer // minimum 26pt
 
     var fallbackCornerRadius: CGFloat {
         switch self {
         case .medium: return 18
         case .large: return 22
-        case .composer: return 24
+        case .composer: return 26
         }
+    }
+}
+
+/// Groups adjacent Liquid Glass controls into a shared optical refraction container on iOS 26+
+/// so floating buttons and docks visually merge and share specular highlights.
+public struct HCGlassEffectGroup<Content: View>: View {
+    let spacing: CGFloat
+    @ViewBuilder let content: () -> Content
+
+    public init(spacing: CGFloat = 12, @ViewBuilder content: @escaping () -> Content) {
+        self.spacing = spacing
+        self.content = content
+    }
+
+    public var body: some View {
+        #if compiler(>=6.2)
+        if #available(iOS 26.0, macOS 26.0, *) {
+            GlassEffectContainer(spacing: spacing) {
+                content()
+            }
+        } else {
+            content()
+        }
+        #else
+        content()
+        #endif
     }
 }
 
@@ -143,7 +169,7 @@ public extension View {
                 ))
             case .composer:
                 modifier(HCLiquidGlassModifier(
-                    shape: ConcentricRectangle(corners: .concentric(minimum: 24), isUniform: true),
+                    shape: ConcentricRectangle(corners: .concentric(minimum: 26), isUniform: true),
                     interactive: interactive,
                     tinted: tinted
                 ))
@@ -162,6 +188,27 @@ public extension View {
             tinted: tinted
         ))
         #endif
+    }
+
+    /// Enables iOS 26 soft scroll-edge blur so scrolled content refracts smoothly behind
+    /// floating Liquid Glass toolbars and bottom composer docks.
+    @ViewBuilder
+    func hcSoftScrollEdge() -> some View {
+        #if compiler(>=6.2)
+        if #available(iOS 26.0, macOS 26.0, *) {
+            self.scrollEdgeEffectStyle(.soft, for: .all)
+        } else {
+            self
+        }
+        #else
+        self
+        #endif
+    }
+
+    /// Interactive translucent glass capsule pill used inside floating Liquid Glass docks
+    /// (such as model selector and steer/reasoning mode toggles).
+    func hcGlassPillToggle(isActive: Bool) -> some View {
+        modifier(HCGlassPillToggleModifier(isActive: isActive))
     }
 
     /// Clean warm paper surface for content cards, lists, and settings groups (non-glass layer).
@@ -214,6 +261,36 @@ private struct HCConcentricPaperCardModifier<S: Shape>: ViewModifier {
                         color: Color.black.opacity(palette.isDark ? 0.20 : 0.035),
                         radius: 8,
                         y: 2
+                    )
+            )
+    }
+}
+
+private struct HCGlassPillToggleModifier: ViewModifier {
+    @Environment(\.hcPalette) private var palette
+    let isActive: Bool
+
+    func body(content: Content) -> some View {
+        content
+            .font(.caption.weight(.medium))
+            .foregroundStyle(isActive ? palette.accent : palette.textSecondary)
+            .padding(.horizontal, 11)
+            .padding(.vertical, 6)
+            .background(
+                Capsule()
+                    .fill(
+                        isActive
+                            ? palette.accent.opacity(palette.isDark ? 0.22 : 0.13)
+                            : (palette.isDark ? Color.white.opacity(0.07) : Color.black.opacity(0.045))
+                    )
+                    .overlay(
+                        Capsule()
+                            .strokeBorder(
+                                isActive
+                                    ? palette.accent.opacity(palette.isDark ? 0.48 : 0.34)
+                                    : (palette.isDark ? Color.white.opacity(0.14) : palette.border.opacity(0.8)),
+                                lineWidth: 0.75
+                            )
                     )
             )
     }
