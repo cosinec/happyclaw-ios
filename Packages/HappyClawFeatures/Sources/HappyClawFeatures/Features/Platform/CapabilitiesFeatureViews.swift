@@ -51,6 +51,7 @@ struct SkillsFeatureView: View {
         }
         .background(palette.canvas.ignoresSafeArea())
         .navigationTitle("Skills 技能库")
+        .refreshable { await store.refreshPlatformOverview() }
     }
 }
 
@@ -101,6 +102,7 @@ struct McpServersFeatureView: View {
         }
         .background(palette.canvas.ignoresSafeArea())
         .navigationTitle("MCP 服务器")
+        .refreshable { await store.refreshPlatformOverview() }
     }
 }
 
@@ -145,6 +147,7 @@ struct PluginsFeatureView: View {
         }
         .background(palette.canvas.ignoresSafeArea())
         .navigationTitle("插件市场")
+        .refreshable { await store.refreshPlatformOverview() }
     }
 }
 
@@ -170,7 +173,9 @@ struct ChannelsFeatureView: View {
                                 Text(ch.name)
                                     .font(.subheadline.weight(.semibold))
                                     .foregroundStyle(palette.textPrimary)
-                                Text("\(ch.provider.uppercased()) · 已挂载 \(ch.pairedCount) 个群/会话")
+                                Text(ch.pairedCount > 0
+                                    ? "\(ch.provider.uppercased()) · 已挂载 \(ch.pairedCount) 个群/会话"
+                                    : "\(ch.provider.uppercased()) · 状态 \(ch.status)")
                                     .font(.caption)
                                     .foregroundStyle(palette.textMuted)
                             }
@@ -192,6 +197,7 @@ struct ChannelsFeatureView: View {
         }
         .background(palette.canvas.ignoresSafeArea())
         .navigationTitle("IM 渠道挂载")
+        .refreshable { await store.refreshPlatformOverview() }
     }
 
     private func icon(for provider: String) -> String {

@@ -518,6 +518,7 @@ public extension HappyClawAPIClient {
         struct NestedSummary: Decodable {
             let inputTokens: Int?
             let outputTokens: Int?
+            let totalTokens: Int?
             let totalInputTokens: Int?
             let totalOutputTokens: Int?
             let cacheReadTokens: Int?
@@ -573,7 +574,7 @@ public extension HappyClawAPIClient {
             .sorted { $0.totalTokens > $1.totalTokens }
 
             return UsageSummary(
-                totalTokens: inTok + outTok,
+                totalTokens: s.totalTokens ?? (inTok + outTok),
                 totalRequests: s.runCount ?? s.totalMessages ?? 0,
                 cacheHitRate: hitRate,
                 estimatedCostUSD: s.totalCostUSD ?? s.providerEstimatedCostUSD,

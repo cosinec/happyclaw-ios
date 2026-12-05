@@ -94,9 +94,11 @@ private struct AutomationCard: View {
 
             HStack(spacing: 12) {
                 if let next = item.nextRunAt {
-                    Label("下次：\(next)", systemImage: "clock")
+                    let formattedNext = String(next.prefix(16)).replacingOccurrences(of: "T", with: " ")
+                    Label("下次：\(formattedNext)", systemImage: "clock")
                         .font(.caption2)
                         .foregroundStyle(palette.textMuted)
+                        .lineLimit(1)
                 }
                 Spacer()
                 Button {

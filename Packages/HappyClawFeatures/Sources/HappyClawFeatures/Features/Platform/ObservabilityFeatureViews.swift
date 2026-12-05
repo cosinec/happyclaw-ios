@@ -102,6 +102,7 @@ struct UsageBillingFeatureView: View {
         }
         .background(palette.canvas.ignoresSafeArea())
         .navigationTitle("用量与计费")
+        .refreshable { await store.refreshPlatformOverview() }
     }
 
     private func formattedNumber(_ n: Int) -> String {
@@ -170,6 +171,7 @@ struct MonitorFeatureView: View {
         }
         .background(palette.canvas.ignoresSafeArea())
         .navigationTitle("系统监控")
+        .refreshable { await store.refreshPlatformOverview() }
     }
 
     private func diagRow(_ title: String, _ value: String) -> some View {

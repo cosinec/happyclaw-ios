@@ -214,5 +214,6 @@ struct WorkItemsStandaloneView: View {
         }
         .background(palette.canvas.ignoresSafeArea())
         .navigationTitle("工作项队列")
+        .refreshable { await store.refreshPlatformOverview() }
     }
 }
