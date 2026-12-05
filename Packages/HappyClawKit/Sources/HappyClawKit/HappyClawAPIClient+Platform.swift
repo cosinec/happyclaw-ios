@@ -419,8 +419,10 @@ public extension HappyClawAPIClient {
             let id: String
             let name: String?
             let transport: String?
+            let type: String?
             let status: String?
             let enabled: Bool?
+            let runtimeAvailable: Bool?
             let toolCount: Int?
         }
         struct Envelope: Decodable {
@@ -428,14 +430,25 @@ public extension HappyClawAPIClient {
             let items: [RawMcp]?
         }
         let env: Envelope = try await request("GET", path: "/api/mcp-servers")
-        return (env.servers ?? env.items ?? []).map {
-            McpServerItem(
-                id: $0.id,
-                name: $0.name ?? $0.id,
-                transport: $0.transport,
-                status: $0.status,
-                enabled: $0.enabled ?? true,
-                toolCount: $0.toolCount
+        return (env.servers ?? env.items ?? []).map { raw in
+            let isEnabled = raw.enabled ?? true
+            let resolvedStatus: String?
+            if let explicit = raw.status {
+                resolvedStatus = explicit
+            } else if !isEnabled {
+                resolvedStatus = "disabled"
+            } else if let available = raw.runtimeAvailable {
+                resolvedStatus = available ? "connected" : "unavailable"
+            } else {
+                resolvedStatus = "connected"
+            }
+            return McpServerItem(
+                id: raw.id,
+                name: raw.name ?? raw.id,
+                transport: raw.transport ?? raw.type,
+                status: resolvedStatus,
+                enabled: isEnabled,
+                toolCount: raw.toolCount
             )
         }
     }
@@ -580,24 +593,58 @@ public extension HappyClawAPIClient {
         struct RawGroupLane: Decodable {
             let active: Bool?
         }
+        struct RawVersions: Decodable {
+            let host: String?
+            let container: String?
+            let latest: String?
+        }
         struct RawStatus: Decodable {
             let ok: Bool?
             let healthy: Bool?
             let version: String?
             let activeSessions: Int?
+            let activeTotal: Int?
+            let activeHostProcesses: Int?
             let activeContainers: Int?
             let queueLength: Int?
+            let uptime: Int?
             let uptimeDisplay: String?
             let groups: [RawGroupLane]?
+            let claudeCodeVersions: RawVersions?
         }
         let raw: RawStatus = try await request("GET", path: "/api/status")
-        let inferredActiveSessions = raw.activeSessions ?? (raw.groups?.filter { $0.active == true }.count ?? 0)
+        let inferredActiveSessions = raw.activeSessions
+            ?? raw.activeTotal
+            ?? (raw.groups?.filter { $0.active == true }.count ?? 0)
+        let formattedUptime: String
+        if let display = raw.uptimeDisplay, !display.isEmpty {
+            formattedUptime = display
+        } else if let seconds = raw.uptime, seconds >= 0 {
+            let days = seconds / 86_400
+            let hours = (seconds % 86_400) / 3_600
+            let mins = (seconds % 3_600) / 60
+            if days > 0 {
+                formattedUptime = "\(days)天 \(hours)小时 \(mins)分"
+            } else if hours > 0 {
+                formattedUptime = "\(hours)小时 \(mins)分"
+            } else {
+                formattedUptime = "\(mins)分钟"
+            }
+        } else if let q = raw.queueLength {
+            formattedUptime = "队列等待 \(q)"
+        } else {
+            formattedUptime = "运行正常"
+        }
+        let resolvedVersion = raw.version
+            ?? raw.claudeCodeVersions?.host
+            ?? raw.claudeCodeVersions?.latest
+            ?? "HappyClaw"
         return MonitorSystemStatus(
             healthy: raw.healthy ?? raw.ok ?? true,
-            version: raw.version ?? "HappyClaw",
+            version: resolvedVersion,
             activeSessions: inferredActiveSessions,
             activeContainers: raw.activeContainers ?? 0,
-            uptimeDisplay: raw.uptimeDisplay ?? (raw.queueLength.map { "队列等待 \($0)" } ?? "运行正常")
+            uptimeDisplay: formattedUptime
         )
     }
 

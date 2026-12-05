@@ -101,6 +101,18 @@ struct LiveE2ETests {
         }
 
         do {
+            // 1b. Negative auth test: invalid password must be rejected cleanly
+            if let username = env["HAPPYCLAW_E2E_USERNAME"], !username.isEmpty {
+                let badClient = HappyClawAPIClient(baseURL: baseURL)
+                var rejected = false
+                do {
+                    _ = try await badClient.login(username: username, password: "definitely-wrong-password-\(UUID().uuidString)")
+                } catch {
+                    rejected = true
+                }
+                #expect(rejected == true, "Server must reject invalid credentials")
+            }
+
             // 2. Workspaces CRUD: list -> create -> verify -> rename -> verify
             let existingWorkspaces = try await client.fetchWorkspaces()
             #expect(!existingWorkspaces.isEmpty)
@@ -271,12 +283,36 @@ struct LiveE2ETests {
                 return first
             }
 
-            // Verify persisted messages via HTTP as well
+            // Verify persisted messages via HTTP as well (and verify chronological oldest-first order)
             let fetchedMessages = try await client.fetchMessages(
                 workspaceJid: createdWs.jid,
                 sessionId: createdSession.id,
                 limit: 20
             )
+            if fetchedMessages.count >= 2 {
+                #expect(fetchedMessages.first!.timestamp <= fetchedMessages.last!.timestamp, "fetchMessages must return oldest-first chronological order")
+            }
+            // Also verify cursor pagination on home workspace if it has multi-page history
+            if let homeWs = existingWorkspaces.first(where: { $0.isMyHome == true || $0.jid == "web:main" }),
+               let homeSessions = try? await client.fetchSessions(workspaceJid: homeWs.jid),
+               let activeHomeSess = homeSessions.first(where: { $0.lastMessagePreview != nil }) {
+                #expect(!(activeHomeSess.lastMessagePreview ?? "").isEmpty)
+                let page1 = try await client.fetchMessagesPage(workspaceJid: homeWs.jid, sessionId: activeHomeSess.id, limit: 3)
+                if page1.messages.count >= 2 {
+                    #expect(page1.messages.first!.timestamp <= page1.messages.last!.timestamp)
+                }
+                if page1.hasMore, let oldest = page1.messages.first {
+                    let page2 = try await client.fetchMessagesPage(
+                        workspaceJid: homeWs.jid,
+                        sessionId: activeHomeSess.id,
+                        limit: 3,
+                        before: oldest.timestamp
+                    )
+                    if let p2Last = page2.messages.last {
+                        #expect(p2Last.timestamp <= oldest.timestamp, "Older page must precede cursor timestamp")
+                    }
+                }
+            }
             let hasUserMessage = fetchedMessages.contains { $0.content.contains("PONG") && !$0.isFromMe }
             let assistantMessage = fetchedMessages.last(where: { $0.isFromMe })
             #expect(hasUserMessage == true)
@@ -314,6 +350,20 @@ struct LiveE2ETests {
                 content: "更新后的记忆内容 \(memToken)"
             )
             #expect(updatedMem.revision > createdMem.revision)
+            // Verify optimistic concurrency rejects stale revision
+            var conflictRejected = false
+            do {
+                _ = try await client.updateMemoryItem(
+                    workspaceJid: createdWs.jid,
+                    itemId: createdMem.id,
+                    expectedRevision: createdMem.revision,
+                    title: "Stale write should fail",
+                    content: "conflict"
+                )
+            } catch {
+                conflictRejected = true
+            }
+            #expect(conflictRejected == true, "Stale expectedRevision must be rejected by server")
             try await client.forgetMemoryItem(
                 workspaceJid: createdWs.jid,
                 itemId: updatedMem.id,
@@ -324,23 +374,32 @@ struct LiveE2ETests {
             #expect(!afterForgetList.contains(where: { $0.id == updatedMem.id }))
             print("[E2E] 8/10 workspace-memory CRUD OK: create -> search -> update(rev \(updatedMem.revision)) -> forget")
 
-            // 9. All Platform Domains (1:1 Web parity)
+            // 9. All Platform Domains (1:1 Web parity + real schema field assertions)
             let profiles = try await client.fetchAgentProfiles()
             #expect(!profiles.isEmpty)
+            #expect(profiles.contains(where: { $0.isBuiltIn }))
             let automations = try await client.fetchAutomations()
             var sampleRunsCount = 0
             if let firstAuto = automations.first {
-                sampleRunsCount = (try? await client.fetchAutomationRuns(id: firstAuto.id).count) ?? 0
+                let runs = (try? await client.fetchAutomationRuns(id: firstAuto.id)) ?? []
+                sampleRunsCount = runs.count
+                if let firstRun = runs.first {
+                    #expect(firstRun.startedAt != nil)
+                }
             }
             let workItems = try await client.fetchWorkItems()
             let skills = try await client.fetchSkills()
             let mcps = try await client.fetchMcpServers()
+            if let firstMcp = mcps.first {
+                #expect(firstMcp.transport != nil)
+            }
             let plugins = try await client.fetchPlugins()
             let channels = try await client.fetchChannelAccounts()
             let usage = try await client.fetchUsageSummary()
             let monitor = try await client.fetchMonitorStatus()
             #expect(monitor.healthy == true)
-            print("[E2E] 9/10 platform domains OK: profiles=\(profiles.count) auto=\(automations.count)(runs=\(sampleRunsCount)) workItems=\(workItems.count) skills=\(skills.count) mcp=\(mcps.count) plugins=\(plugins.count) channels=\(channels.count) usageTokens=\(usage.totalTokens)(models=\(usage.byModel.count)) healthy=\(monitor.healthy)")
+            #expect(!monitor.uptimeDisplay.isEmpty)
+            print("[E2E] 9/10 platform domains OK: profiles=\(profiles.count) auto=\(automations.count)(runs=\(sampleRunsCount)) workItems=\(workItems.count) skills=\(skills.count) mcp=\(mcps.count) plugins=\(plugins.count) channels=\(channels.count) usageTokens=\(usage.totalTokens)(models=\(usage.byModel.count)) healthy=\(monitor.healthy) uptime=\(monitor.uptimeDisplay)")
 
             // 10. Cleanup & verify temp workspace removed
             await cleanup()

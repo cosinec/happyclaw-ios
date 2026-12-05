@@ -212,21 +212,55 @@ public actor HappyClawAPIClient {
 
     // MARK: - Messages & Control
 
-    public func fetchMessages(workspaceJid: String, sessionId: String, limit: Int = 50) async throws -> [ChatMessage] {
+    public func fetchMessages(
+        workspaceJid: String,
+        sessionId: String,
+        limit: Int = 50,
+        before: String? = nil
+    ) async throws -> [ChatMessage] {
+        try await fetchMessagesPage(
+            workspaceJid: workspaceJid,
+            sessionId: sessionId,
+            limit: limit,
+            before: before
+        ).messages
+    }
+
+    public func fetchMessagesPage(
+        workspaceJid: String,
+        sessionId: String,
+        limit: Int = 50,
+        before: String? = nil
+    ) async throws -> (messages: [ChatMessage], hasMore: Bool) {
         struct MessagesEnvelope: Decodable {
             let messages: [ChatMessage]
+            let hasMore: Bool?
         }
         let encoded = encodePathSegment(workspaceJid)
-        let query = [
+        var query = [
             URLQueryItem(name: "agentId", value: sessionId),
             URLQueryItem(name: "limit", value: String(limit)),
         ]
+        if let before, !before.isEmpty {
+            query.append(URLQueryItem(name: "before", value: before))
+        }
         let envelope: MessagesEnvelope = try await request(
             "GET",
             path: "/api/groups/\(encoded)/messages",
             queryItems: query
         )
-        return envelope.messages
+        // HappyClaw /api/groups/:jid/messages returns newest-first for cursor pagination.
+        // Normalize to chronological oldest-first order for chat rendering.
+        let ordered: [ChatMessage]
+        if envelope.messages.count >= 2,
+           let first = envelope.messages.first,
+           let last = envelope.messages.last,
+           first.timestamp > last.timestamp {
+            ordered = Array(envelope.messages.reversed())
+        } else {
+            ordered = envelope.messages
+        }
+        return (ordered, envelope.hasMore ?? false)
     }
 
     public func sendMessage(

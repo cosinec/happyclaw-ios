@@ -185,6 +185,13 @@ private struct WorkspaceCard: View {
                         )
                     }
                     .buttonStyle(.plain)
+                    .contextMenu {
+                        Button(role: .destructive) {
+                            Task { await store.deleteSession(workspaceJid: workspace.jid, sessionId: session.id) }
+                        } label: {
+                            Label("删除会话", systemImage: "trash")
+                        }
+                    }
                 }
 
                 Button {
@@ -208,5 +215,19 @@ private struct WorkspaceCard: View {
         }
         .padding(14)
         .hcPaperCard()
+        .contextMenu {
+            Button {
+                Task { await store.createSession(in: workspace.jid) }
+            } label: {
+                Label("新建会话", systemImage: "square.and.pencil")
+            }
+            if workspace.isMyHome != true && workspace.isHome != true {
+                Button(role: .destructive) {
+                    Task { await store.deleteWorkspace(jid: workspace.jid) }
+                } label: {
+                    Label("删除工作区", systemImage: "trash")
+                }
+            }
+        }
     }
 }

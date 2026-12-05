@@ -332,4 +332,119 @@ struct AppStoreTests {
         #expect(store.composerText == "不要丢失这段草稿")
         #expect(store.chatError != nil)
     }
+
+    @Test("Real server sessions never leak Demo model fixtures and support history pagination")
+    func realServerModelIsolationAndPagination() async throws {
+        let (defaults, suite) = try makeIsolatedDefaults()
+        defer {
+            AppStoreMockURLProtocol.handler = nil
+            defaults.removePersistentDomain(forName: suite)
+        }
+
+        let store = AppStore(
+            keychain: InMemoryCredentialStore(),
+            userDefaults: defaults,
+            urlSession: makeMockSession(),
+            autoRestore: false,
+            enableWebSocket: false
+        )
+
+        AppStoreMockURLProtocol.handler = { req in
+            let path = req.url?.path ?? ""
+            let query = req.url?.query ?? ""
+            if path == "/api/auth/login" {
+                return makeJSONResponse(
+                    url: req.url!,
+                    body: """
+                    {
+                      "success": true,
+                      "session_token": "tok.sig",
+                      "user": { "id": "u1", "username": "alice", "role": "admin", "status": "active" }
+                    }
+                    """
+                )
+            }
+            if path == "/api/groups" {
+                return makeJSONResponse(
+                    url: req.url!,
+                    body: """
+                    {
+                      "groups": {
+                        "web:main": { "name": "Home", "folder": "main", "is_my_home": true }
+                      }
+                    }
+                    """
+                )
+            }
+            if path == "/api/groups/web:main/agents" {
+                return makeJSONResponse(
+                    url: req.url!,
+                    body: """
+                    {
+                      "agents": [
+                        { "id": "s1", "name": "主对话", "status": "idle" }
+                      ]
+                    }
+                    """
+                )
+            }
+            if path == "/api/groups/web:main/messages" {
+                if query.contains("before=") {
+                    return makeJSONResponse(
+                        url: req.url!,
+                        body: """
+                        {
+                          "messages": [
+                            { "id": "m2", "chat_jid": "web:main#agent:s1", "sender": "u", "sender_name": "Alice", "content": "第二条", "timestamp": "2026-12-05T09:01:00Z", "is_from_me": false },
+                            { "id": "m1", "chat_jid": "web:main#agent:s1", "sender": "u", "sender_name": "Alice", "content": "第一条", "timestamp": "2026-12-05T09:00:00Z", "is_from_me": false }
+                          ],
+                          "hasMore": false
+                        }
+                        """
+                    )
+                }
+                return makeJSONResponse(
+                    url: req.url!,
+                    body: """
+                    {
+                      "messages": [
+                        { "id": "m4", "chat_jid": "web:main#agent:s1", "sender": "a", "sender_name": "HappyClaw", "content": "第四条", "timestamp": "2026-12-05T09:03:00Z", "is_from_me": true },
+                        { "id": "m3", "chat_jid": "web:main#agent:s1", "sender": "u", "sender_name": "Alice", "content": "第三条", "timestamp": "2026-12-05T09:02:00Z", "is_from_me": false }
+                      ],
+                      "hasMore": true
+                    }
+                    """
+                )
+            }
+            return makeJSONResponse(url: req.url!, body: "{}")
+        }
+
+        await store.signIn(serverURL: "https://claw.example.com", username: "alice", password: "Password123!")
+        #expect(store.isDemoMode == false)
+        // Must not fall back to Demo Claude fixtures when real server returns empty options
+        #expect(store.activeModelOptions.isEmpty)
+        #expect(store.activeModelSummary.model == "默认模型")
+
+        // Server sent descending [m4, m3]; client must normalize to oldest-first [m3, m4]
+        #expect(store.activeMessages.map(\.id) == ["m3", "m4"])
+        #expect(store.activeHasMoreMessages == true)
+
+        await store.loadOlderMessages()
+        #expect(store.activeMessages.map(\.id) == ["m1", "m2", "m3", "m4"])
+        #expect(store.activeHasMoreMessages == false)
+    }
+
+    @Test("Demo mode forgetMemory removes the targeted item")
+    func demoForgetMemoryRemovesItem() async throws {
+        let (defaults, suite) = try makeIsolatedDefaults()
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let store = AppStore(keychain: InMemoryCredentialStore(), userDefaults: defaults, autoRestore: false)
+        store.enterDemoMode()
+        let first = try #require(store.memoryItems.first)
+        let beforeCount = store.memoryItems.count
+        await store.forgetMemory(first)
+        #expect(store.memoryItems.count == beforeCount - 1)
+        #expect(!store.memoryItems.contains(where: { $0.id == first.id }))
+    }
 }

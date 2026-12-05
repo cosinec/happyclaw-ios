@@ -39,6 +39,8 @@ public final class AppStore {
     public var selectedSessionId: String?
 
     public var messagesBySessionKey: [String: [ChatMessage]] = [:]
+    public var hasMoreMessagesBySessionKey: [String: Bool] = [:]
+    public var isLoadingOlderMessages: Bool = false
     public var reducerBySessionKey: [String: StreamTurnReducer] = [:]
     public var contextUsageBySessionKey: [String: ContextUsage] = [:]
     public var filesByWorkspace: [String: [WorkspaceFileEntry]] = [:]
@@ -127,6 +129,11 @@ public final class AppStore {
         return messagesBySessionKey[key] ?? []
     }
 
+    public var activeHasMoreMessages: Bool {
+        guard let key = activeSessionKey else { return false }
+        return hasMoreMessagesBySessionKey[key] ?? false
+    }
+
     public var activeReducer: StreamTurnReducer {
         guard let key = activeSessionKey else { return StreamTurnReducer() }
         return reducerBySessionKey[key] ?? StreamTurnReducer()
@@ -138,17 +145,24 @@ public final class AppStore {
     }
 
     public var activeModelSummary: SessionModelSummary {
+        let fallback = isDemoMode
+            ? SessionModelSummary(connectionName: "默认连接", model: "claude-opus-4-6", effort: "high")
+            : SessionModelSummary(connectionName: "默认连接", model: "默认模型", effort: nil)
         guard let key = activeSessionKey else {
-            return SessionModelSummary(connectionName: "默认连接", model: "claude-opus-4-6", effort: "high")
+            return fallback
         }
-        return modelSummaryBySessionKey[key]
-            ?? SessionModelSummary(connectionName: "默认连接", model: "claude-opus-4-6", effort: "high")
+        return modelSummaryBySessionKey[key] ?? fallback
     }
 
     public var activeModelOptions: [ModelOptionItem] {
-        guard let wsJid = selectedWorkspaceJid else { return HappyClawFixtures.modelOptions }
+        guard let wsJid = selectedWorkspaceJid else {
+            return isDemoMode ? HappyClawFixtures.modelOptions : []
+        }
         let list = modelOptionsByWorkspace[wsJid] ?? []
-        return list.isEmpty ? HappyClawFixtures.modelOptions : list
+        if list.isEmpty, isDemoMode {
+            return HappyClawFixtures.modelOptions
+        }
+        return list
     }
 
     public var activeFiles: [WorkspaceFileEntry] {
@@ -286,6 +300,8 @@ public final class AppStore {
         sessionsByWorkspace = [:]
         expandedWorkspaces = []
         messagesBySessionKey = [:]
+        hasMoreMessagesBySessionKey = [:]
+        isLoadingOlderMessages = false
         reducerBySessionKey = [:]
         contextUsageBySessionKey = [:]
         filesByWorkspace = [:]
@@ -332,8 +348,24 @@ public final class AppStore {
             if expandedWorkspaces.isEmpty, let first = list.first {
                 expandedWorkspaces.insert(first.jid)
             }
-            for ws in list.prefix(6) {
-                await refreshSessions(workspaceJid: ws.jid)
+            let jids = list.map(\.jid)
+            let fetchedSessions = await withTaskGroup(of: (String, [SessionInfo]?).self) { group in
+                for jid in jids {
+                    group.addTask {
+                        let sessions = try? await client.fetchSessions(workspaceJid: jid)
+                        return (jid, sessions)
+                    }
+                }
+                var result: [String: [SessionInfo]] = [:]
+                for await (jid, sessions) in group {
+                    if let sessions {
+                        result[jid] = sessions
+                    }
+                }
+                return result
+            }
+            for (jid, sessions) in fetchedSessions {
+                sessionsByWorkspace[jid] = sessions
             }
             if selectedWorkspaceJid == nil, let first = list.first {
                 selectedWorkspaceJid = first.jid
@@ -427,6 +459,7 @@ public final class AppStore {
     }
 
     public func selectSession(workspaceJid: String, sessionId: String, switchToChat: Bool = false) async {
+        let workspaceChanged = selectedWorkspaceJid != workspaceJid
         selectedWorkspaceJid = workspaceJid
         selectedSessionId = sessionId
         expandedWorkspaces.insert(workspaceJid)
@@ -437,13 +470,18 @@ public final class AppStore {
 
         guard !isDemoMode, let client = apiClient else { return }
         let key = SessionAddress.runtimeJid(workspaceJid: workspaceJid, sessionId: sessionId)
-        async let msgsTask = client.fetchMessages(workspaceJid: workspaceJid, sessionId: sessionId)
+        async let pageTask = client.fetchMessagesPage(workspaceJid: workspaceJid, sessionId: sessionId)
         async let ctxTask = try? client.fetchContextUsage(workspaceJid: workspaceJid, sessionId: sessionId)
         async let filesTask = try? client.fetchFiles(workspaceJid: workspaceJid, sessionId: sessionId)
         async let selectionTask = try? client.fetchModelSelection(workspaceJid: workspaceJid, sessionId: sessionId)
+        async let memoryTask: [WorkspaceMemoryItem]? = workspaceChanged
+            ? (try? await client.fetchMemoryItems(workspaceJid: workspaceJid))
+            : nil
 
         do {
-            messagesBySessionKey[key] = try await msgsTask
+            let page = try await pageTask
+            messagesBySessionKey[key] = page.messages
+            hasMoreMessagesBySessionKey[key] = page.hasMore
         } catch {
             chatError = error.localizedDescription
         }
@@ -455,6 +493,40 @@ public final class AppStore {
         }
         if let selection = await selectionTask {
             applyModelSelectionState(selection, workspaceJid: workspaceJid, sessionKey: key)
+        }
+        if workspaceChanged, let memories = await memoryTask {
+            memoryItems = memories
+        }
+    }
+
+    public func loadOlderMessages() async {
+        guard !isDemoMode,
+              !isLoadingOlderMessages,
+              let client = apiClient,
+              let wsJid = selectedWorkspaceJid,
+              let sid = selectedSessionId,
+              let key = activeSessionKey,
+              hasMoreMessagesBySessionKey[key] == true,
+              let oldest = messagesBySessionKey[key]?.first
+        else { return }
+
+        isLoadingOlderMessages = true
+        defer { isLoadingOlderMessages = false }
+
+        do {
+            let page = try await client.fetchMessagesPage(
+                workspaceJid: wsJid,
+                sessionId: sid,
+                limit: 50,
+                before: oldest.timestamp
+            )
+            let existing = messagesBySessionKey[key] ?? []
+            let existingIds = Set(existing.map(\.id))
+            let older = page.messages.filter { !existingIds.contains($0.id) }
+            messagesBySessionKey[key] = older + existing
+            hasMoreMessagesBySessionKey[key] = page.hasMore && !older.isEmpty
+        } catch {
+            chatError = error.localizedDescription
         }
     }
 
@@ -763,8 +835,30 @@ public final class AppStore {
         }
     }
 
+    public func forgetMemory(_ item: WorkspaceMemoryItem) async {
+        if isDemoMode {
+            memoryItems.removeAll { $0.id == item.id }
+            showToast("已遗忘该条记忆")
+            return
+        }
+        guard let wsJid = selectedWorkspaceJid, let client = apiClient else { return }
+        do {
+            try await client.forgetMemoryItem(
+                workspaceJid: wsJid,
+                itemId: item.id,
+                expectedRevision: item.revision,
+                reason: "User deleted from iOS app"
+            )
+            memoryItems.removeAll { $0.id == item.id }
+            showToast("已遗忘该条记忆")
+        } catch {
+            chatError = error.localizedDescription
+        }
+    }
+
     public func toggleAutomation(_ item: AutomationItem) async {
         let nextStatus = item.isActive ? "paused" : "active"
+        let previousSnapshot = automations
         if let idx = automations.firstIndex(where: { $0.id == item.id }) {
             let old = automations[idx]
             automations[idx] = AutomationItem(
@@ -794,7 +888,9 @@ public final class AppStore {
             if let fresh = try? await client.fetchAutomations() {
                 automations = fresh
             }
+            showToast(nextStatus == "active" ? "已恢复自动化「\(item.name)」" : "已暂停自动化「\(item.name)」")
         } catch {
+            automations = previousSnapshot
             chatError = error.localizedDescription
         }
     }
@@ -826,15 +922,22 @@ public final class AppStore {
 
     public func toggleSkill(_ skill: SkillItem) async {
         let target = !skill.enabled
+        let previous = skills
         if let idx = skills.firstIndex(where: { $0.id == skill.id }) {
             skills[idx] = SkillItem(id: skill.id, name: skill.name, description: skill.description, source: skill.source, enabled: target)
         }
         guard !isDemoMode, let client = apiClient else { return }
-        try? await client.toggleSkill(id: skill.id, enabled: target)
+        do {
+            try await client.toggleSkill(id: skill.id, enabled: target)
+        } catch {
+            skills = previous
+            showToast("无法更改技能状态：\(error.localizedDescription)")
+        }
     }
 
     public func toggleMcpServer(_ server: McpServerItem) async {
         let target = !server.enabled
+        let previous = mcpServers
         if let idx = mcpServers.firstIndex(where: { $0.id == server.id }) {
             mcpServers[idx] = McpServerItem(
                 id: server.id,
@@ -846,7 +949,12 @@ public final class AppStore {
             )
         }
         guard !isDemoMode, let client = apiClient else { return }
-        try? await client.toggleMcpServer(id: server.id, enabled: target)
+        do {
+            try await client.toggleMcpServer(id: server.id, enabled: target)
+        } catch {
+            mcpServers = previous
+            showToast("无法更改 MCP 状态：\(error.localizedDescription)")
+        }
     }
 
     public func showToast(_ text: String) {

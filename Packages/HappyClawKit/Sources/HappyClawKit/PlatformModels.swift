@@ -18,7 +18,7 @@ public struct AgentProfile: Codable, Sendable, Identifiable, Equatable {
     public let updatedAt: String?
 
     enum CodingKeys: String, CodingKey {
-        case id, name, tags
+        case id, name, tags, model
         case avatarEmoji = "avatar_emoji"
         case avatarColor = "avatar_color"
         case identityPrompt = "identity_prompt"
@@ -26,6 +26,7 @@ public struct AgentProfile: Codable, Sendable, Identifiable, Equatable {
         case agentsPrompt = "agents_prompt"
         case toolsPrompt = "tools_prompt"
         case isBuiltIn = "is_built_in"
+        case isDefault = "is_default"
         case workspaceCount = "workspace_count"
         case modelSummary = "model_summary"
         case updatedAt = "updated_at"
@@ -71,11 +72,32 @@ public struct AgentProfile: Codable, Sendable, Identifiable, Equatable {
         soulPrompt = try c.decodeIfPresent(String.self, forKey: .soulPrompt)
         agentsPrompt = try c.decodeIfPresent(String.self, forKey: .agentsPrompt)
         toolsPrompt = try c.decodeIfPresent(String.self, forKey: .toolsPrompt)
-        isBuiltIn = try c.decodeIfPresent(Bool.self, forKey: .isBuiltIn) ?? false
+        let builtIn = try c.decodeIfPresent(Bool.self, forKey: .isBuiltIn)
+        let isDefault = try c.decodeIfPresent(Bool.self, forKey: .isDefault)
+        isBuiltIn = builtIn ?? isDefault ?? false
         workspaceCount = try c.decodeIfPresent(Int.self, forKey: .workspaceCount) ?? 0
-        modelSummary = try c.decodeIfPresent(String.self, forKey: .modelSummary)
+        let summary = try c.decodeIfPresent(String.self, forKey: .modelSummary)
+        let rawModel = try c.decodeIfPresent(String.self, forKey: .model)
+        modelSummary = summary ?? rawModel
         tags = try c.decodeIfPresent([String].self, forKey: .tags) ?? []
         updatedAt = try c.decodeIfPresent(String.self, forKey: .updatedAt)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(id, forKey: .id)
+        try c.encode(name, forKey: .name)
+        try c.encodeIfPresent(avatarEmoji, forKey: .avatarEmoji)
+        try c.encodeIfPresent(avatarColor, forKey: .avatarColor)
+        try c.encodeIfPresent(identityPrompt, forKey: .identityPrompt)
+        try c.encodeIfPresent(soulPrompt, forKey: .soulPrompt)
+        try c.encodeIfPresent(agentsPrompt, forKey: .agentsPrompt)
+        try c.encodeIfPresent(toolsPrompt, forKey: .toolsPrompt)
+        try c.encode(isBuiltIn, forKey: .isBuiltIn)
+        try c.encode(workspaceCount, forKey: .workspaceCount)
+        try c.encodeIfPresent(modelSummary, forKey: .modelSummary)
+        try c.encode(tags, forKey: .tags)
+        try c.encodeIfPresent(updatedAt, forKey: .updatedAt)
     }
 }
 
@@ -164,23 +186,50 @@ public struct AutomationItem: Codable, Sendable, Identifiable, Equatable {
     }
 
     enum CodingKeys: String, CodingKey {
-        case id, name, prompt, status, schedule, revision
-        case silentWhenIdle, nextRunAt, lastRunAt, lastRunStatus, workspaceJid
+        case id, name, prompt, scriptCommand, status, schedule, revision
+        case silentWhenIdle, nextRunAt, nextFireAt, lastRunAt, lastFiredAt, lastRunStatus, workspaceJid
     }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decode(String.self, forKey: .id)
         name = try c.decode(String.self, forKey: .name)
-        prompt = try c.decodeIfPresent(String.self, forKey: .prompt)
+        let rawPrompt = try c.decodeIfPresent(String.self, forKey: .prompt)
+        let rawScript = try c.decodeIfPresent(String.self, forKey: .scriptCommand)
+        if let rawPrompt, !rawPrompt.isEmpty {
+            prompt = rawPrompt
+        } else if let rawScript, !rawScript.isEmpty {
+            prompt = rawScript
+        } else {
+            prompt = rawPrompt
+        }
         status = try c.decodeIfPresent(String.self, forKey: .status) ?? "active"
         schedule = try c.decodeIfPresent(AutomationSchedule.self, forKey: .schedule)
         silentWhenIdle = try c.decodeIfPresent(Bool.self, forKey: .silentWhenIdle) ?? false
-        nextRunAt = try c.decodeIfPresent(String.self, forKey: .nextRunAt)
-        lastRunAt = try c.decodeIfPresent(String.self, forKey: .lastRunAt)
+        let nextRun = try c.decodeIfPresent(String.self, forKey: .nextRunAt)
+        let nextFire = try c.decodeIfPresent(String.self, forKey: .nextFireAt)
+        nextRunAt = nextRun ?? nextFire
+        let lastRun = try c.decodeIfPresent(String.self, forKey: .lastRunAt)
+        let lastFire = try c.decodeIfPresent(String.self, forKey: .lastFiredAt)
+        lastRunAt = lastRun ?? lastFire
         lastRunStatus = try c.decodeIfPresent(String.self, forKey: .lastRunStatus)
         workspaceJid = try c.decodeIfPresent(String.self, forKey: .workspaceJid)
         revision = try c.decodeIfPresent(Int.self, forKey: .revision)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(id, forKey: .id)
+        try c.encode(name, forKey: .name)
+        try c.encodeIfPresent(prompt, forKey: .prompt)
+        try c.encode(status, forKey: .status)
+        try c.encodeIfPresent(schedule, forKey: .schedule)
+        try c.encode(silentWhenIdle, forKey: .silentWhenIdle)
+        try c.encodeIfPresent(nextRunAt, forKey: .nextRunAt)
+        try c.encodeIfPresent(lastRunAt, forKey: .lastRunAt)
+        try c.encodeIfPresent(lastRunStatus, forKey: .lastRunStatus)
+        try c.encodeIfPresent(workspaceJid, forKey: .workspaceJid)
+        try c.encodeIfPresent(revision, forKey: .revision)
     }
 }
 
@@ -209,17 +258,33 @@ public struct AutomationRunRecord: Codable, Sendable, Identifiable, Equatable {
     }
 
     enum CodingKeys: String, CodingKey {
-        case id, status, startedAt, finishedAt, summary, silenced
+        case id, status, startedAt, firedAt, createdAt, finishedAt, summary, resultText, error, silenced
     }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decode(String.self, forKey: .id)
         status = try c.decodeIfPresent(String.self, forKey: .status) ?? "completed"
-        startedAt = try c.decodeIfPresent(String.self, forKey: .startedAt)
+        let started = try c.decodeIfPresent(String.self, forKey: .startedAt)
+        let fired = try c.decodeIfPresent(String.self, forKey: .firedAt)
+        let created = try c.decodeIfPresent(String.self, forKey: .createdAt)
+        startedAt = started ?? fired ?? created
         finishedAt = try c.decodeIfPresent(String.self, forKey: .finishedAt)
-        summary = try c.decodeIfPresent(String.self, forKey: .summary)
+        let rawSummary = try c.decodeIfPresent(String.self, forKey: .summary)
+        let resultText = try c.decodeIfPresent(String.self, forKey: .resultText)
+        let errText = try c.decodeIfPresent(String.self, forKey: .error)
+        summary = rawSummary ?? resultText ?? errText
         silenced = try c.decodeIfPresent(Bool.self, forKey: .silenced) ?? false
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(id, forKey: .id)
+        try c.encode(status, forKey: .status)
+        try c.encodeIfPresent(startedAt, forKey: .startedAt)
+        try c.encodeIfPresent(finishedAt, forKey: .finishedAt)
+        try c.encodeIfPresent(summary, forKey: .summary)
+        try c.encode(silenced, forKey: .silenced)
     }
 }
 
@@ -304,6 +369,7 @@ public struct WorkspaceMemoryItem: Codable, Sendable, Identifiable, Equatable {
     enum CodingKeys: String, CodingKey {
         case id, kind, title, content, revision, confidence, importance, status
         case updatedAt = "updated_at"
+        case updatedAtCamel = "updatedAt"
     }
 
     public init(from decoder: Decoder) throws {
@@ -315,8 +381,23 @@ public struct WorkspaceMemoryItem: Codable, Sendable, Identifiable, Equatable {
         revision = try c.decodeIfPresent(Int.self, forKey: .revision) ?? 1
         confidence = try c.decodeIfPresent(Double.self, forKey: .confidence)
         importance = try c.decodeIfPresent(Double.self, forKey: .importance)
-        updatedAt = try c.decodeIfPresent(String.self, forKey: .updatedAt)
+        let camel = try c.decodeIfPresent(String.self, forKey: .updatedAtCamel)
+        let snake = try c.decodeIfPresent(String.self, forKey: .updatedAt)
+        updatedAt = camel ?? snake
         status = try c.decodeIfPresent(String.self, forKey: .status)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(id, forKey: .id)
+        try c.encode(kind, forKey: .kind)
+        try c.encode(title, forKey: .title)
+        try c.encode(content, forKey: .content)
+        try c.encode(revision, forKey: .revision)
+        try c.encodeIfPresent(confidence, forKey: .confidence)
+        try c.encodeIfPresent(importance, forKey: .importance)
+        try c.encodeIfPresent(updatedAt, forKey: .updatedAt)
+        try c.encodeIfPresent(status, forKey: .status)
     }
 }
 

@@ -56,7 +56,7 @@ struct MemoryFeatureView: View {
                             HStack {
                                 HCStatusBadge(item.kind.displayName, tone: tone(for: item.kind))
                                 Spacer()
-                                Text("rev \(item.revision) · \(item.updatedAt ?? "")")
+                                Text("rev \(item.revision) · \(item.updatedAt?.prefix(10) ?? "")")
                                     .font(.caption2)
                                     .foregroundStyle(palette.textMuted)
                             }
@@ -70,6 +70,13 @@ struct MemoryFeatureView: View {
                         }
                         .padding(14)
                         .hcPaperCard()
+                        .contextMenu {
+                            Button(role: .destructive) {
+                                Task { await store.forgetMemory(item) }
+                            } label: {
+                                Label("遗忘此记忆", systemImage: "trash")
+                            }
+                        }
                     }
                 }
             }
@@ -80,6 +87,16 @@ struct MemoryFeatureView: View {
         .background(palette.canvas.ignoresSafeArea())
         .navigationTitle("工作区记忆")
         .searchable(text: $searchQuery, prompt: "搜索事实、决策或经验…")
+        .refreshable {
+            if let wsJid = store.selectedWorkspaceJid {
+                await store.refreshMemory(workspaceJid: wsJid, query: searchQuery.isEmpty ? nil : searchQuery)
+            }
+        }
+        .task(id: store.selectedWorkspaceJid) {
+            if let wsJid = store.selectedWorkspaceJid {
+                await store.refreshMemory(workspaceJid: wsJid)
+            }
+        }
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 Button {

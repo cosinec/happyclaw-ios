@@ -68,6 +68,28 @@ struct ChatFeatureView: View {
                         if store.activeMessages.isEmpty && !store.activeReducer.isStreaming {
                             emptyConversationHero
                         } else {
+                            if store.activeHasMoreMessages {
+                                Button {
+                                    Task { await store.loadOlderMessages() }
+                                } label: {
+                                    HStack(spacing: 6) {
+                                        if store.isLoadingOlderMessages {
+                                            ProgressView().controlSize(.small)
+                                        } else {
+                                            Image(systemName: "clock.arrow.circlepath")
+                                                .font(.caption)
+                                        }
+                                        Text(store.isLoadingOlderMessages ? "正在加载更早消息…" : "加载更早消息")
+                                            .font(.caption.weight(.medium))
+                                    }
+                                    .foregroundStyle(palette.textSecondary)
+                                    .padding(.horizontal, 14)
+                                    .padding(.vertical, 7)
+                                    .hcPaperCard(cornerRadius: 16)
+                                }
+                                .buttonStyle(.plain)
+                                .disabled(store.isLoadingOlderMessages)
+                            }
                             ForEach(store.activeMessages) { message in
                                 ChatMessageRow(message: message)
                                     .id(message.id)
@@ -94,10 +116,10 @@ struct ChatFeatureView: View {
                     .padding(.top, 8)
                     .padding(.bottom, 16)
                 }
-                .onChange(of: store.activeMessages.count) { _, _ in
-                    if let last = store.activeMessages.last {
+                .onChange(of: store.activeMessages.last?.id) { _, lastId in
+                    if let lastId {
                         withAnimation(.easeOut(duration: 0.25)) {
-                            proxy.scrollTo(last.id, anchor: .bottom)
+                            proxy.scrollTo(lastId, anchor: .bottom)
                         }
                     }
                 }
