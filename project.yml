@@ -1,0 +1,65 @@
+name: HappyClaw
+options:
+  bundleIdPrefix: io.happyclaw
+  deploymentTarget:
+    iOS: "26.0"
+  developmentLanguage: zh-Hans
+  createIntermediateGroups: true
+  defaultConfig: Debug
+
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    SWIFT_STRICT_CONCURRENCY: complete
+    TARGETED_DEVICE_FAMILY: "1,2"
+    SUPPORTS_MACCATALYST: NO
+    HAPPYCLAW_BUNDLE_ID: io.happyclaw.ios
+    HAPPYCLAW_APP_GROUP: group.io.happyclaw.ios
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+    GENERATE_INFOPLIST_FILE: NO
+    CODE_SIGN_STYLE: Automatic
+    ENABLE_USER_SCRIPT_SANDBOXING: YES
+
+packages:
+  HappyClawKit:
+    path: Packages/HappyClawKit
+
+targets:
+  HappyClaw:
+    type: application
+    platform: iOS
+    deploymentTarget: "26.0"
+    sources:
+      - path: App/Sources
+      - path: App/Assets.xcassets
+    info:
+      path: App/Info.plist
+    entitlements:
+      path: App/HappyClaw.entitlements
+    dependencies:
+      - package: HappyClawKit
+    settings:
+      base:
+        PRODUCT_NAME: HappyClaw
+        PRODUCT_BUNDLE_IDENTIFIER: $(HAPPYCLAW_BUNDLE_ID)
+        INFOPLIST_KEY_CFBundleDisplayName: HappyClaw
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+        CODE_SIGN_ENTITLEMENTS: App/HappyClaw.entitlements
+
+schemes:
+  HappyClaw:
+    build:
+      targets:
+        HappyClaw: all
+    run:
+      config: Debug
+    test:
+      config: Debug
+    profile:
+      config: Release
+    analyze:
+      config: Debug
+    archive:
+      config: Release

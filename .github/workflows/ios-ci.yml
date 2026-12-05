@@ -1,0 +1,58 @@
+name: iOS CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+concurrency:
+  group: ios-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-test:
+    name: SwiftPM Tests & Xcode 27 Simulator Build
+    runs-on: xcode-27
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Select and verify Xcode 27.1+ (iPhone Duo SDK)
+        run: |
+          set -euo pipefail
+          for candidate in /Applications/Xcode_27.2.app /Applications/Xcode_27.1.app /Applications/Xcode.app; do
+            if [ -d "$candidate/Contents/Developer" ]; then
+              DEVELOPER_DIR="$candidate/Contents/Developer"
+              break
+            fi
+          done
+          sudo xcode-select --switch "$DEVELOPER_DIR"
+          echo "DEVELOPER_DIR=$DEVELOPER_DIR" >> "$GITHUB_ENV"
+          xcodebuild -version
+          xcodebuild -showsdks | grep -E "iphonesimulator27\.(1|2|[3-9])"
+
+      - name: Run HappyClawKit unit tests
+        working-directory: Packages/HappyClawKit
+        run: swift test
+
+      - name: Generate Xcode project
+        run: |
+          set -euo pipefail
+          brew install xcodegen
+          xcodegen generate --spec project.yml
+
+      - name: Build for iOS 27 Simulator (unsigned)
+        run: |
+          set -euo pipefail
+          xcodebuild \
+            -project HappyClaw.xcodeproj \
+            -scheme HappyClaw \
+            -configuration Debug \
+            -destination "generic/platform=iOS Simulator" \
+            CODE_SIGNING_ALLOWED=NO \
+            build

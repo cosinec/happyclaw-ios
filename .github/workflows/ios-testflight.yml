@@ -1,0 +1,188 @@
+name: Release to TestFlight
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "Git ref (tag/branch/SHA) to build"
+        required: false
+        default: "main"
+      marketing_version:
+        description: "Override CFBundleShortVersionString (defaults to tag name without leading 'v')"
+        required: false
+        default: ""
+      build_number:
+        description: "Override CFBundleVersion (blank = next App Store Connect build + 1)"
+        required: false
+        default: ""
+      release_notes:
+        description: "Optional TestFlight 'What to Test' notes"
+        required: false
+        default: ""
+
+concurrency:
+  group: ios-testflight-release
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  testflight:
+    name: Archive & Upload to TestFlight (Xcode 27)
+    runs-on: xcode-27
+    environment: ios-testflight
+    timeout-minutes: 60
+
+    env:
+      APP_STORE_CONNECT_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
+      APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+      APP_STORE_CONNECT_PRIVATE_KEY: ${{ secrets.APP_STORE_CONNECT_PRIVATE_KEY }}
+      APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
+      IOS_BUNDLE_ID: ${{ vars.IOS_BUNDLE_ID || 'io.happyclaw.ios' }}
+      IOS_APP_GROUP: ${{ vars.IOS_APP_GROUP || 'group.io.happyclaw.ios' }}
+
+    steps:
+      - name: Validate required Apple secrets and variables
+        run: |
+          set -euo pipefail
+          missing=0
+          for name in APP_STORE_CONNECT_KEY_ID APP_STORE_CONNECT_ISSUER_ID APP_STORE_CONNECT_PRIVATE_KEY APPLE_TEAM_ID; do
+            if [ -z "${!name:-}" ]; then
+              echo "Missing required secret/variable: $name" >&2
+              missing=1
+            fi
+          done
+          exit "$missing"
+
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.ref || github.ref }}
+          persist-credentials: false
+
+      - name: Select and verify Xcode 27.1+ (required for native iPhone Duo SDK)
+        run: |
+          set -euo pipefail
+          for candidate in /Applications/Xcode_27.2.app /Applications/Xcode_27.1.app /Applications/Xcode.app; do
+            if [ -d "$candidate/Contents/Developer" ]; then
+              DEVELOPER_DIR="$candidate/Contents/Developer"
+              break
+            fi
+          done
+          sudo xcode-select --switch "$DEVELOPER_DIR"
+          echo "DEVELOPER_DIR=$DEVELOPER_DIR" >> "$GITHUB_ENV"
+          xcodebuild -version
+          xcodebuild -showsdks | grep -E "iphoneos27\.(1|2|[3-9])"
+
+      - name: Run HappyClawKit unit tests
+        working-directory: Packages/HappyClawKit
+        run: swift test
+
+      - name: Resolve version and TestFlight changelog
+        env:
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+          RELEASE_BODY: ${{ github.event.release.body }}
+          INPUT_VERSION: ${{ inputs.marketing_version }}
+          INPUT_NOTES: ${{ inputs.release_notes }}
+        run: |
+          set -euo pipefail
+          version="$INPUT_VERSION"
+          if [ -z "$version" ] && [ -n "$RELEASE_TAG" ]; then
+            version="${RELEASE_TAG#v}"
+            version="${version#ios-v}"
+          fi
+          if [ -z "$version" ]; then
+            version="$(awk -F'"' '/MARKETING_VERSION:/ { print $2; exit }' project.yml)"
+          fi
+          if ! [[ "$version" =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?$ ]]; then
+            echo "Invalid MARKETING_VERSION derived: '$version'" >&2
+            exit 1
+          fi
+          echo "MARKETING_VERSION=$version" >> "$GITHUB_ENV"
+
+          notes="${INPUT_NOTES:-$RELEASE_BODY}"
+          if [ -z "$notes" ]; then
+            notes="HappyClaw iOS $version (${GITHUB_SHA:0:7})"
+          fi
+          notes_file="${RUNNER_TEMP}/release-notes.txt"
+          printf '%s' "$notes" | head -c 3800 > "$notes_file"
+          echo "RELEASE_NOTES_FILE=$notes_file" >> "$GITHUB_ENV"
+
+      - name: Write App Store Connect API key
+        run: |
+          set -euo pipefail
+          key_path="${RUNNER_TEMP}/AuthKey_${APP_STORE_CONNECT_KEY_ID}.p8"
+          if [[ "${APP_STORE_CONNECT_PRIVATE_KEY}" == *"\\n"* ]]; then
+            printf '%s' "${APP_STORE_CONNECT_PRIVATE_KEY}" | perl -pe 's/\\n/\n/g' > "$key_path"
+          else
+            printf '%s' "${APP_STORE_CONNECT_PRIVATE_KEY}" > "$key_path"
+          fi
+          chmod 600 "$key_path"
+          echo "APP_STORE_CONNECT_KEY_PATH=$key_path" >> "$GITHUB_ENV"
+
+      - name: Check pre-release train and pick next build number
+        env:
+          BUNDLE_ID: ${{ env.IOS_BUNDLE_ID }}
+          REQUESTED_BUILD_NUMBER: ${{ inputs.build_number }}
+          ENFORCE_OPEN_TRAIN: "1"
+        run: |
+          set -euo pipefail
+          build_number="$(ruby ci/select_testflight_build_number.rb)"
+          echo "BUILD_NUMBER=$build_number" >> "$GITHUB_ENV"
+          echo "Selected Marketing Version ${MARKETING_VERSION} (Build ${build_number})"
+
+      - name: Generate Xcode project
+        run: |
+          set -euo pipefail
+          brew install xcodegen
+          xcodegen generate --spec project.yml
+
+      - name: Archive Release build (automatic signing via ASC API key)
+        run: |
+          set -euo pipefail
+          archive_path="${RUNNER_TEMP}/HappyClaw.xcarchive"
+          export_path="${RUNNER_TEMP}/export"
+          echo "ARCHIVE_PATH=$archive_path" >> "$GITHUB_ENV"
+          echo "EXPORT_PATH=$export_path" >> "$GITHUB_ENV"
+
+          xcodebuild \
+            -project HappyClaw.xcodeproj \
+            -scheme HappyClaw \
+            -configuration Release \
+            -destination "generic/platform=iOS" \
+            -archivePath "$archive_path" \
+            -derivedDataPath "${RUNNER_TEMP}/DerivedData" \
+            -allowProvisioningUpdates \
+            -authenticationKeyPath "${APP_STORE_CONNECT_KEY_PATH}" \
+            -authenticationKeyID "${APP_STORE_CONNECT_KEY_ID}" \
+            -authenticationKeyIssuerID "${APP_STORE_CONNECT_ISSUER_ID}" \
+            DEVELOPMENT_TEAM="${APPLE_TEAM_ID}" \
+            HAPPYCLAW_BUNDLE_ID="${IOS_BUNDLE_ID}" \
+            HAPPYCLAW_APP_GROUP="${IOS_APP_GROUP}" \
+            MARKETING_VERSION="${MARKETING_VERSION}" \
+            CURRENT_PROJECT_VERSION="${BUILD_NUMBER}" \
+            archive
+
+          xcodebuild \
+            -exportArchive \
+            -archivePath "$archive_path" \
+            -exportPath "$export_path" \
+            -exportOptionsPlist ci/ExportOptions.plist \
+            -allowProvisioningUpdates \
+            -authenticationKeyPath "${APP_STORE_CONNECT_KEY_PATH}" \
+            -authenticationKeyID "${APP_STORE_CONNECT_KEY_ID}" \
+            -authenticationKeyIssuerID "${APP_STORE_CONNECT_ISSUER_ID}"
+
+      - name: Upload IPA to TestFlight
+        uses: apple-actions/upload-testflight-build@v5
+        with:
+          app-path: ${{ env.EXPORT_PATH }}/HappyClaw.ipa
+          issuer-id: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+          api-key-id: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
+          api-private-key: ${{ secrets.APP_STORE_CONNECT_PRIVATE_KEY }}
+          release-notes: ${{ github.event.release.body || inputs.release_notes || format('HappyClaw iOS {0}', env.MARKETING_VERSION) }}
+          uses-non-exempt-encryption: false
+          wait-for-processing: true
