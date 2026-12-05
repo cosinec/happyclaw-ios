@@ -32,7 +32,9 @@ struct AgentsFeatureView: View {
                 }
                 .padding(.horizontal, 16)
                 .padding(.top, 12)
-                .padding(.bottom, 100)
+                .padding(.bottom, 24)
+                .frame(maxWidth: 860)
+                .frame(maxWidth: .infinity)
             }
             .background(palette.canvas.ignoresSafeArea())
             .navigationTitle("智能体")
@@ -55,10 +57,14 @@ private struct AgentProfileCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 12) {
-                Text(profile.avatarEmoji ?? "✦")
-                    .font(.title2)
-                    .frame(width: 46, height: 46)
-                    .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(palette.accentSoft))
+                if profile.isBuiltIn || (profile.avatarEmoji?.isEmpty ?? true) {
+                    HCBrandMark(size: 46)
+                } else {
+                    Text(profile.avatarEmoji!)
+                        .font(.title2)
+                        .frame(width: 46, height: 46)
+                        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(palette.accentSoft))
+                }
 
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: 6) {
@@ -109,10 +115,14 @@ private struct AgentProfileDetailSheet: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     HStack(spacing: 14) {
-                        Text(profile.avatarEmoji ?? "✦")
-                            .font(.largeTitle)
-                            .frame(width: 60, height: 60)
-                            .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(palette.accentSoft))
+                        if profile.isBuiltIn || (profile.avatarEmoji?.isEmpty ?? true) {
+                            HCBrandMark(size: 60)
+                        } else {
+                            Text(profile.avatarEmoji!)
+                                .font(.largeTitle)
+                                .frame(width: 60, height: 60)
+                                .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(palette.accentSoft))
+                        }
                         VStack(alignment: .leading, spacing: 4) {
                             Text(profile.name)
                                 .font(.title3.weight(.bold))

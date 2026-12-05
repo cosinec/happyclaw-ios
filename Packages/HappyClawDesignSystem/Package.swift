@@ -30,6 +30,9 @@ let package = Package(
                 "HappyClawDesignTokens",
                 .product(name: "HappyClawCore", package: "HappyClawCore"),
             ],
+            resources: [
+                .process("Resources"),
+            ],
             swiftSettings: [
                 .swiftLanguageMode(.v6),
             ]

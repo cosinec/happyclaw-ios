@@ -1,5 +1,10 @@
 import SwiftUI
 import HappyClawDesignTokens
+#if canImport(UIKit)
+import UIKit
+#elseif canImport(AppKit)
+import AppKit
+#endif
 
 // MARK: - Status Badge
 
@@ -219,7 +224,7 @@ public struct HCEmptyStateView: View {
     }
 }
 
-// MARK: - Brand Logo Badge
+// MARK: - Brand Logo Badge (Official HappyClaw Logo)
 
 public struct HCBrandMark: View {
     @Environment(\.hcPalette) private var palette
@@ -230,20 +235,50 @@ public struct HCBrandMark: View {
     }
 
     public var body: some View {
-        ZStack {
-            RoundedRectangle(cornerRadius: size * 0.28, style: .continuous)
-                .fill(
-                    LinearGradient(
-                        colors: [palette.accent, palette.accent.opacity(0.82)],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
-                    )
-                )
-            Text("✦")
-                .font(.system(size: size * 0.52, weight: .bold))
-                .foregroundStyle(palette.onAccent)
+        let shape = RoundedRectangle(cornerRadius: size * 0.22, style: .continuous)
+        Group {
+            if let image = Self.officialLogoImage {
+                image
+                    .resizable()
+                    .interpolation(.high)
+                    .aspectRatio(contentMode: .fill)
+            } else {
+                ZStack {
+                    Color(red: 1.0, green: 249.0 / 255.0, blue: 224.0 / 255.0)
+                    Image(systemName: "terminal.fill")
+                        .font(.system(size: size * 0.48, weight: .bold))
+                        .foregroundStyle(Color(red: 245.0 / 255.0, green: 127.0 / 255.0, blue: 40.0 / 255.0))
+                }
+            }
         }
         .frame(width: size, height: size)
-        .shadow(color: palette.accent.opacity(0.28), radius: 8, y: 3)
+        .clipShape(shape)
+        .overlay(
+            shape.strokeBorder(
+                palette.isDark ? Color.white.opacity(0.14) : Color.black.opacity(0.08),
+                lineWidth: max(0.5, size * 0.015)
+            )
+        )
+        .shadow(
+            color: Color.black.opacity(palette.isDark ? 0.30 : 0.10),
+            radius: max(3, size * 0.14),
+            y: max(1, size * 0.05)
+        )
+        .accessibilityLabel("HappyClaw")
     }
+
+    private static let officialLogoImage: Image? = {
+        guard let url = Bundle.module.url(forResource: "HappyClawLogo", withExtension: "png") else {
+            return nil
+        }
+        #if canImport(UIKit)
+        guard let uiImage = UIImage(contentsOfFile: url.path) else { return nil }
+        return Image(uiImage: uiImage)
+        #elseif canImport(AppKit)
+        guard let nsImage = NSImage(contentsOf: url) else { return nil }
+        return Image(nsImage: nsImage)
+        #else
+        return nil
+        #endif
+    }()
 }

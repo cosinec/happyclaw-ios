@@ -2,6 +2,7 @@ import SwiftUI
 import HappyClawCore
 import HappyClawDesignSystem
 import HappyClawDesignTokens
+import HappyClawKit
 
 /// Top-level root view of the HappyClaw iOS 26 Liquid Glass app.
 public struct HappyClawRootView: View {
@@ -67,6 +68,10 @@ private struct RootContentContainer: View {
     }
 }
 
+/// Native adaptive TabView shell.
+/// Lets iOS 26 / iOS 27.1 natively render Liquid Glass bottom tabs on compact iPhone,
+/// relocate to a vertical side bar on outer landscape displays (e.g. iPhone Duo 5.4"),
+/// and adapt to top/sidebar navigation on unfolded regular-width displays (e.g. iPhone Duo 7.6" / iPad).
 private struct MainShellView: View {
     @Environment(AppStore.self) private var store
     @Environment(\.hcPalette) private var palette
@@ -74,75 +79,185 @@ private struct MainShellView: View {
     var body: some View {
         @Bindable var bindableStore = store
 
-        ZStack(alignment: .bottom) {
-            Group {
-                switch store.selectedTab {
-                case .chat:
-                    ChatFeatureView()
-                case .workspaces:
-                    WorkspacesFeatureView()
-                case .agents:
-                    AgentsFeatureView()
-                case .automations:
-                    AutomationsFeatureView()
-                case .platform:
-                    PlatformHubView()
-                }
+        TabView(selection: $bindableStore.selectedTab) {
+            Tab(AppTab.chat.title, systemImage: AppTab.chat.systemImage, value: AppTab.chat) {
+                ChatWorkbenchView()
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-
-            FloatingGlassTabBar(selectedTab: $bindableStore.selectedTab)
-                .padding(.horizontal, 14)
-                .padding(.bottom, 8)
+            Tab(AppTab.workspaces.title, systemImage: AppTab.workspaces.systemImage, value: AppTab.workspaces) {
+                WorkspacesFeatureView()
+            }
+            Tab(AppTab.agents.title, systemImage: AppTab.agents.systemImage, value: AppTab.agents) {
+                AgentsFeatureView()
+            }
+            Tab(AppTab.automations.title, systemImage: AppTab.automations.systemImage, value: AppTab.automations) {
+                AutomationsFeatureView()
+            }
+            Tab(AppTab.platform.title, systemImage: AppTab.platform.systemImage, value: AppTab.platform) {
+                PlatformHubView()
+            }
         }
-        .sheet(isPresented: $bindableStore.inspectorPresented) {
-            SessionInspectorSheet()
-                .presentationDetents([.medium, .large])
-                .presentationDragIndicator(.visible)
+        .tabViewStyle(.sidebarAdaptable)
+        .tint(palette.accent)
+    }
+}
+
+/// Native NavigationSplitView + trailing Inspector workbench for the Chat tab.
+/// Automatically adapts between single-column compact navigation (folded iPhone Duo 5.4" / iPhone)
+/// and side-by-side split view + trailing inspector column (unfolded iPhone Duo 7.6" / iPad).
+private struct ChatWorkbenchView: View {
+    @Environment(AppStore.self) private var store
+    @Environment(\.hcPalette) private var palette
+    #if os(iOS)
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    #endif
+
+    @State private var splitVisibility: NavigationSplitViewVisibility = .automatic
+    @State private var preferredCompactColumn: NavigationSplitViewColumn = .detail
+    @State private var didApplyLaunchArgs = false
+
+    var body: some View {
+        @Bindable var bindableStore = store
+
+        NavigationSplitView(
+            columnVisibility: $splitVisibility,
+            preferredCompactColumn: $preferredCompactColumn
+        ) {
+            WorkspaceSessionSidebarView(preferredCompactColumn: $preferredCompactColumn)
+        } detail: {
+            ChatFeatureView()
+        }
+        .navigationSplitViewStyle(.balanced)
+        .inspector(isPresented: $bindableStore.inspectorPresented) {
+            SessionInspectorView()
+                .inspectorColumnWidth(min: 260, ideal: 300, max: 360)
+        }
+        #if os(iOS)
+        .onChange(of: horizontalSizeClass) { _, newSizeClass in
+            // Auto-collapse inspector when folding from unfolded regular width to compact outer display.
+            if newSizeClass == .compact && store.inspectorPresented {
+                store.inspectorPresented = false
+            }
+        }
+        #endif
+        .task {
+            guard !didApplyLaunchArgs else { return }
+            didApplyLaunchArgs = true
+            let args = ProcessInfo.processInfo.arguments
+            if args.contains("--open-chat") {
+                preferredCompactColumn = .detail
+            }
+            if args.contains("--open-inspector") {
+                store.inspectorPresented = true
+            }
         }
     }
 }
 
-/// Apple iOS 26 floating Liquid Glass tab bar with matched-geometry active capsule.
-struct FloatingGlassTabBar: View {
+/// Native sidebar listing Workspaces and Sessions inside `ChatWorkbenchView`'s `NavigationSplitView`.
+private struct WorkspaceSessionSidebarView: View {
+    @Environment(AppStore.self) private var store
     @Environment(\.hcPalette) private var palette
-    @Binding var selectedTab: AppTab
-    @Namespace private var activeTabNS
+    @Binding var preferredCompactColumn: NavigationSplitViewColumn
 
     var body: some View {
-        HStack(spacing: 2) {
-            ForEach(AppTab.allCases) { tab in
-                let isSelected = selectedTab == tab
-                Button {
-                    withAnimation(.spring(response: 0.32, dampingFraction: 0.82)) {
-                        selectedTab = tab
-                    }
-                } label: {
-                    VStack(spacing: 3) {
-                        Image(systemName: tab.systemImage)
-                            .font(.system(size: 16, weight: isSelected ? .semibold : .regular))
-                        Text(tab.title)
-                            .font(.system(size: 10.5, weight: isSelected ? .semibold : .medium))
-                            .lineLimit(1)
-                    }
-                    .foregroundStyle(isSelected ? palette.accent : palette.textMuted)
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 8)
-                    .background {
-                        if isSelected {
-                            Capsule()
-                                .fill(palette.accentSoft)
-                                .matchedGeometryEffect(id: "active-tab-pill", in: activeTabNS)
+        List {
+            ForEach(store.workspaces) { workspace in
+                Section {
+                    let sessions = store.sessionsByWorkspace[workspace.jid] ?? []
+                    ForEach(sessions) { session in
+                        let isSelected = store.selectedWorkspaceJid == workspace.jid
+                            && store.selectedSessionId == session.id
+                        Button {
+                            preferredCompactColumn = .detail
+                            Task {
+                                await store.selectSession(
+                                    workspaceJid: workspace.jid,
+                                    sessionId: session.id,
+                                    switchToChat: false
+                                )
+                            }
+                        } label: {
+                            HStack(spacing: 10) {
+                                Image(systemName: session.isPinned ? "pin.fill" : "bubble.left")
+                                    .font(.caption)
+                                    .foregroundStyle(isSelected ? palette.accent : palette.textMuted)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(session.name)
+                                        .font(.subheadline.weight(isSelected ? .semibold : .regular))
+                                        .foregroundStyle(palette.textPrimary)
+                                        .lineLimit(1)
+                                    if let preview = session.lastMessagePreview, !preview.isEmpty {
+                                        Text(preview)
+                                            .font(.caption2)
+                                            .foregroundStyle(palette.textMuted)
+                                            .lineLimit(1)
+                                    }
+                                }
+                                Spacer(minLength: 4)
+                                if session.isRunning {
+                                    Circle()
+                                        .fill(palette.success)
+                                        .frame(width: 7, height: 7)
+                                } else if isSelected {
+                                    Image(systemName: "checkmark")
+                                        .font(.caption2.weight(.semibold))
+                                        .foregroundStyle(palette.accent)
+                                }
+                            }
+                            .contentShape(Rectangle())
                         }
+                        .buttonStyle(.plain)
+                        .listRowBackground(
+                            isSelected
+                                ? palette.accentSoft.opacity(0.7)
+                                : Color.clear
+                        )
                     }
-                    .contentShape(Capsule())
+                } header: {
+                    HStack(spacing: 6) {
+                        if let emoji = workspace.agentProfileAvatarEmoji, !emoji.isEmpty {
+                            Text(emoji)
+                        } else {
+                            HCBrandMark(size: 16)
+                        }
+                        Text(workspace.name)
+                            .lineLimit(1)
+                        Spacer()
+                        Button {
+                            preferredCompactColumn = .detail
+                            Task { await store.createSession(in: workspace.jid) }
+                        } label: {
+                            Image(systemName: "plus")
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(palette.accent)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("在 \(workspace.name) 新建会话")
+                    }
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel(tab.title)
             }
         }
-        .padding(.horizontal, 6)
-        .padding(.vertical, 5)
-        .hcLiquidGlass(in: Capsule(), interactive: true)
+        #if os(iOS)
+        .listStyle(.insetGrouped)
+        #endif
+        .scrollContentBackground(.hidden)
+        .background(palette.canvas.ignoresSafeArea())
+        .navigationTitle("对话")
+        .refreshable {
+            await store.refreshWorkspaces()
+        }
+        .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                Button {
+                    if let wsJid = store.selectedWorkspaceJid {
+                        preferredCompactColumn = .detail
+                        Task { await store.createSession(in: wsJid) }
+                    }
+                } label: {
+                    Image(systemName: "square.and.pencil")
+                }
+                .accessibilityLabel("新建会话")
+            }
+        }
     }
 }

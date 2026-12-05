@@ -230,16 +230,27 @@ struct GlassChatComposer: View {
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 7)
-        .hcLiquidGlass(in: RoundedRectangle(cornerRadius: 24, style: .continuous), interactive: true)
+        .hcConcentricLiquidGlass(radius: .composer, interactive: true)
     }
 }
 
-// MARK: - Half-Sheet Session Inspector
+// MARK: - Adaptive Session Inspector (Trailing Column on Regular Width / Sheet on Compact Width)
 
-struct SessionInspectorSheet: View {
+struct SessionInspectorView: View {
     @Environment(AppStore.self) private var store
     @Environment(\.hcPalette) private var palette
     @Environment(\.dismiss) private var dismiss
+    #if os(iOS)
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    #endif
+
+    private var showsDismissButton: Bool {
+        #if os(iOS)
+        return horizontalSizeClass == .compact
+        #else
+        return false
+        #endif
+    }
 
     var body: some View {
         NavigationStack {
@@ -349,8 +360,13 @@ struct SessionInspectorSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             #endif
             .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("完成") { dismiss() }
+                if showsDismissButton {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("完成") {
+                            store.inspectorPresented = false
+                            dismiss()
+                        }
+                    }
                 }
             }
         }

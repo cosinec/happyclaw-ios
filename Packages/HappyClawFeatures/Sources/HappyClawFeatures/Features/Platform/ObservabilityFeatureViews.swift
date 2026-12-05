@@ -98,7 +98,9 @@ struct UsageBillingFeatureView: View {
             }
             .padding(.horizontal, 16)
             .padding(.top, 12)
-            .padding(.bottom, 100)
+            .padding(.bottom, 24)
+            .frame(maxWidth: 860)
+            .frame(maxWidth: .infinity)
         }
         .background(palette.canvas.ignoresSafeArea())
         .navigationTitle("用量与计费")
@@ -167,7 +169,9 @@ struct MonitorFeatureView: View {
             }
             .padding(.horizontal, 16)
             .padding(.top, 12)
-            .padding(.bottom, 100)
+            .padding(.bottom, 24)
+            .frame(maxWidth: 860)
+            .frame(maxWidth: .infinity)
         }
         .background(palette.canvas.ignoresSafeArea())
         .navigationTitle("系统监控")

@@ -110,7 +110,7 @@ struct ServerLoginView: View {
                     }
                 }
                 .padding(20)
-                .hcPaperCard(cornerRadius: HappyClawMetrics.cornerLarge)
+                .hcConcentricPaperCard(radius: .large)
 
                 // Full-Platform Demo CTA
                 Button {

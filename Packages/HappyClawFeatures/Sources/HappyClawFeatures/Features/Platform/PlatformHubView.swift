@@ -68,7 +68,9 @@ struct PlatformHubView: View {
                 }
                 .padding(.horizontal, 16)
                 .padding(.top, 12)
-                .padding(.bottom, 100)
+                .padding(.bottom, 24)
+                .frame(maxWidth: 860)
+                .frame(maxWidth: .infinity)
             }
             .background(palette.canvas.ignoresSafeArea())
             .navigationTitle("平台中心")

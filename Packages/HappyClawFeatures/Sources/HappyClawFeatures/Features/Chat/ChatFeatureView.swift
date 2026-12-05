@@ -7,26 +7,123 @@ import HappyClawKit
 struct ChatFeatureView: View {
     @Environment(AppStore.self) private var store
     @Environment(\.hcPalette) private var palette
+    #if os(iOS)
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    #endif
     @State private var showWorkspacePicker = false
 
+    private var horizontalPadding: CGFloat {
+        #if os(iOS)
+        return horizontalSizeClass == .regular ? 24 : 14
+        #else
+        return 24
+        #endif
+    }
+
     var body: some View {
-        VStack(spacing: 0) {
-            // Top Floating Liquid Glass Chrome Bar
-            HStack(spacing: 10) {
+        ScrollViewReader { proxy in
+            ScrollView {
+                LazyVStack(spacing: 16) {
+                    if store.activeMessages.isEmpty && !store.activeReducer.isStreaming {
+                        emptyConversationHero
+                    } else {
+                        if store.activeHasMoreMessages {
+                            Button {
+                                Task { await store.loadOlderMessages() }
+                            } label: {
+                                HStack(spacing: 6) {
+                                    if store.isLoadingOlderMessages {
+                                        ProgressView().controlSize(.small)
+                                    } else {
+                                        Image(systemName: "clock.arrow.circlepath")
+                                            .font(.caption)
+                                    }
+                                    Text(store.isLoadingOlderMessages ? "正在加载更早消息…" : "加载更早消息")
+                                        .font(.caption.weight(.medium))
+                                }
+                                .foregroundStyle(palette.textSecondary)
+                                .padding(.horizontal, 14)
+                                .padding(.vertical, 7)
+                                .hcPaperCard(cornerRadius: 16)
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(store.isLoadingOlderMessages)
+                        }
+                        ForEach(store.activeMessages) { message in
+                            ChatMessageRow(message: message)
+                                .id(message.id)
+                        }
+                        if store.activeReducer.isStreaming {
+                            StreamingTurnRow(reducer: store.activeReducer)
+                                .id("streaming-turn")
+                        }
+                    }
+
+                    if let error = store.chatError {
+                        HStack(spacing: 8) {
+                            Image(systemName: "exclamationmark.circle.fill")
+                            Text(error)
+                                .font(.caption)
+                        }
+                        .foregroundStyle(palette.danger)
+                        .padding(12)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(RoundedRectangle(cornerRadius: 12).fill(palette.danger.opacity(0.10)))
+                    }
+                }
+                .padding(.horizontal, horizontalPadding)
+                .padding(.top, 12)
+                .padding(.bottom, 16)
+                .frame(maxWidth: 860)
+                .frame(maxWidth: .infinity)
+            }
+            .background(palette.canvas.ignoresSafeArea())
+            .scrollDismissesKeyboard(.interactively)
+            .onChange(of: store.activeMessages.last?.id) { _, lastId in
+                if let lastId {
+                    withAnimation(.easeOut(duration: 0.25)) {
+                        proxy.scrollTo(lastId, anchor: .bottom)
+                    }
+                }
+            }
+            .onChange(of: store.activeReducer.partialText) { _, _ in
+                if store.activeReducer.isStreaming {
+                    proxy.scrollTo("streaming-turn", anchor: .bottom)
+                }
+            }
+        }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            GlassChatComposer()
+                .frame(maxWidth: 860)
+                .padding(.horizontal, horizontalPadding)
+                .padding(.top, 6)
+                .padding(.bottom, 8)
+                .frame(maxWidth: .infinity)
+        }
+        .navigationTitle(store.selectedSession?.name ?? "HappyClaw")
+        #if os(iOS)
+        .navigationBarTitleDisplayMode(.inline)
+        #endif
+        .toolbar {
+            ToolbarItem(placement: .principal) {
                 Button {
                     showWorkspacePicker = true
                 } label: {
-                    HStack(spacing: 8) {
-                        Text(store.selectedWorkspace?.agentProfileAvatarEmoji ?? "✦")
-                            .font(.subheadline)
-                        VStack(alignment: .leading, spacing: 1) {
-                            HStack(spacing: 5) {
+                    HStack(spacing: 7) {
+                        if let emoji = store.selectedWorkspace?.agentProfileAvatarEmoji, !emoji.isEmpty {
+                            Text(emoji)
+                                .font(.caption)
+                        } else {
+                            HCBrandMark(size: 20)
+                        }
+                        VStack(alignment: .leading, spacing: 0) {
+                            HStack(spacing: 4) {
                                 Text(store.selectedWorkspace?.name ?? "HappyClaw")
                                     .font(.subheadline.weight(.semibold))
                                     .foregroundStyle(palette.textPrimary)
                                     .lineLimit(1)
                                 Image(systemName: "chevron.down")
-                                    .font(.system(size: 10, weight: .semibold))
+                                    .font(.system(size: 9, weight: .semibold))
                                     .foregroundStyle(palette.textMuted)
                             }
                             Text(store.selectedSession?.name ?? "主对话")
@@ -34,107 +131,42 @@ struct ChatFeatureView: View {
                                 .foregroundStyle(palette.textMuted)
                                 .lineLimit(1)
                         }
-                        Spacer(minLength: 4)
-                        HCStatusBadge(
-                            store.wsConnected ? (store.isDemoMode ? "Demo" : "在线") : "离线",
-                            tone: store.wsConnected ? .success : .warning,
-                            showDot: true
-                        )
+                        Circle()
+                            .fill(store.wsConnected ? palette.success : palette.warning)
+                            .frame(width: 6, height: 6)
                     }
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 7)
-                    .hcLiquidGlass(in: Capsule(), interactive: true)
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel("切换工作区与会话")
+            }
 
-                HCGlassCircleButton(systemImage: "square.and.pencil", accessibilityLabel: "新建会话") {
+            ToolbarItemGroup(placement: .primaryAction) {
+                if let pct = store.activeContextUsage?.percentage {
+                    Button {
+                        store.inspectorPresented.toggle()
+                    } label: {
+                        Text("\(Int(pct.rounded()))%")
+                            .font(.caption2.weight(.semibold).monospacedDigit())
+                    }
+                    .accessibilityLabel("上下文用量 \(Int(pct.rounded()))%")
+                }
+
+                Button {
                     if let wsJid = store.selectedWorkspaceJid {
                         Task { await store.createSession(in: wsJid) }
                     }
+                } label: {
+                    Image(systemName: "square.and.pencil")
                 }
+                .accessibilityLabel("新建会话")
 
-                HCGlassCircleButton(systemImage: "sidebar.right", accessibilityLabel: "会话检查器") {
-                    store.inspectorPresented = true
+                Button {
+                    store.inspectorPresented.toggle()
+                } label: {
+                    Image(systemName: "sidebar.right")
                 }
+                .accessibilityLabel("会话检查器")
             }
-            .padding(.horizontal, 14)
-            .padding(.top, 8)
-            .padding(.bottom, 10)
-
-            // Message Reading Canvas (Clean warm paper surface — no glass blur behind prose)
-            ScrollViewReader { proxy in
-                ScrollView {
-                    LazyVStack(spacing: 16) {
-                        if store.activeMessages.isEmpty && !store.activeReducer.isStreaming {
-                            emptyConversationHero
-                        } else {
-                            if store.activeHasMoreMessages {
-                                Button {
-                                    Task { await store.loadOlderMessages() }
-                                } label: {
-                                    HStack(spacing: 6) {
-                                        if store.isLoadingOlderMessages {
-                                            ProgressView().controlSize(.small)
-                                        } else {
-                                            Image(systemName: "clock.arrow.circlepath")
-                                                .font(.caption)
-                                        }
-                                        Text(store.isLoadingOlderMessages ? "正在加载更早消息…" : "加载更早消息")
-                                            .font(.caption.weight(.medium))
-                                    }
-                                    .foregroundStyle(palette.textSecondary)
-                                    .padding(.horizontal, 14)
-                                    .padding(.vertical, 7)
-                                    .hcPaperCard(cornerRadius: 16)
-                                }
-                                .buttonStyle(.plain)
-                                .disabled(store.isLoadingOlderMessages)
-                            }
-                            ForEach(store.activeMessages) { message in
-                                ChatMessageRow(message: message)
-                                    .id(message.id)
-                            }
-                            if store.activeReducer.isStreaming {
-                                StreamingTurnRow(reducer: store.activeReducer)
-                                    .id("streaming-turn")
-                            }
-                        }
-
-                        if let error = store.chatError {
-                            HStack(spacing: 8) {
-                                Image(systemName: "exclamationmark.circle.fill")
-                                Text(error)
-                                    .font(.caption)
-                            }
-                            .foregroundStyle(palette.danger)
-                            .padding(12)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .background(RoundedRectangle(cornerRadius: 12).fill(palette.danger.opacity(0.10)))
-                        }
-                    }
-                    .padding(.horizontal, 16)
-                    .padding(.top, 8)
-                    .padding(.bottom, 16)
-                }
-                .onChange(of: store.activeMessages.last?.id) { _, lastId in
-                    if let lastId {
-                        withAnimation(.easeOut(duration: 0.25)) {
-                            proxy.scrollTo(lastId, anchor: .bottom)
-                        }
-                    }
-                }
-                .onChange(of: store.activeReducer.partialText) { _, _ in
-                    if store.activeReducer.isStreaming {
-                        proxy.scrollTo("streaming-turn", anchor: .bottom)
-                    }
-                }
-            }
-
-            // Floating Liquid Glass Composer (sits cleanly above floating tab bar)
-            GlassChatComposer()
-                .padding(.horizontal, 14)
-                .padding(.top, 6)
-                .padding(.bottom, 84)
         }
         .sheet(isPresented: $showWorkspacePicker) {
             QuickWorkspaceSwitcherSheet()
@@ -145,7 +177,7 @@ struct ChatFeatureView: View {
 
     private var emptyConversationHero: some View {
         VStack(spacing: 16) {
-            HCBrandMark(size: 52)
+            HCBrandMark(size: 56)
                 .padding(.top, 24)
             Text("你好，我是 HappyClaw")
                 .font(.title3.weight(.bold))
@@ -154,7 +186,7 @@ struct ChatFeatureView: View {
                 .font(.subheadline)
                 .foregroundStyle(palette.textMuted)
                 .multilineTextAlignment(.center)
-                .frame(maxWidth: 300)
+                .frame(maxWidth: 320)
 
             VStack(spacing: 8) {
                 ForEach(quickPrompts, id: \.self) { prompt in
@@ -231,7 +263,11 @@ private struct QuickWorkspaceSwitcherSheet: View {
                         }
                     } header: {
                         HStack(spacing: 6) {
-                            Text(ws.agentProfileAvatarEmoji ?? "✦")
+                            if let emoji = ws.agentProfileAvatarEmoji, !emoji.isEmpty {
+                                Text(emoji)
+                            } else {
+                                HCBrandMark(size: 16)
+                            }
                             Text(ws.name)
                             Spacer()
                             Text(ws.executionMode ?? "host")

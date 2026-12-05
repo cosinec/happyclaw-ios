@@ -47,7 +47,9 @@ struct SkillsFeatureView: View {
             }
             .padding(.horizontal, 16)
             .padding(.top, 12)
-            .padding(.bottom, 100)
+            .padding(.bottom, 24)
+            .frame(maxWidth: 860)
+            .frame(maxWidth: .infinity)
         }
         .background(palette.canvas.ignoresSafeArea())
         .navigationTitle("Skills 技能库")
@@ -98,7 +100,9 @@ struct McpServersFeatureView: View {
             }
             .padding(.horizontal, 16)
             .padding(.top, 12)
-            .padding(.bottom, 100)
+            .padding(.bottom, 24)
+            .frame(maxWidth: 860)
+            .frame(maxWidth: .infinity)
         }
         .background(palette.canvas.ignoresSafeArea())
         .navigationTitle("MCP 服务器")
@@ -143,7 +147,9 @@ struct PluginsFeatureView: View {
             }
             .padding(.horizontal, 16)
             .padding(.top, 12)
-            .padding(.bottom, 100)
+            .padding(.bottom, 24)
+            .frame(maxWidth: 860)
+            .frame(maxWidth: .infinity)
         }
         .background(palette.canvas.ignoresSafeArea())
         .navigationTitle("插件市场")
@@ -193,7 +199,9 @@ struct ChannelsFeatureView: View {
             }
             .padding(.horizontal, 16)
             .padding(.top, 12)
-            .padding(.bottom, 100)
+            .padding(.bottom, 24)
+            .frame(maxWidth: 860)
+            .frame(maxWidth: .infinity)
         }
         .background(palette.canvas.ignoresSafeArea())
         .navigationTitle("IM 渠道挂载")

@@ -22,7 +22,7 @@ struct AppearanceSettingsView: View {
                         Spacer()
                         HCStatusBadge(store.appearance.colorScheme.displayName, tone: .accent)
                     }
-                    Text("iOS 26 原生 Liquid Glass 仅用于顶部工作区胶囊、工具按钮与底部悬浮导航；对话正文回归温润纸感表面，长时间阅读依然舒适。")
+                    Text("遵循 iOS 26 / iOS 27.1 原生 Liquid Glass 与 iPhone Duo 自适应容器规范：原生 TabView、NavigationSplitView 与 Inspector 随折叠/展开平滑切换，对话正文保持温润纸感阅读体验。")
                         .font(palette.proseFont(size: 15.5))
                         .foregroundStyle(palette.textPrimary)
                         .lineSpacing(4)
@@ -105,7 +105,9 @@ struct AppearanceSettingsView: View {
             }
             .padding(.horizontal, 16)
             .padding(.top, 12)
-            .padding(.bottom, 100)
+            .padding(.bottom, 24)
+            .frame(maxWidth: 860)
+            .frame(maxWidth: .infinity)
         }
         .background(palette.canvas.ignoresSafeArea())
         .navigationTitle("外观与液态玻璃")
@@ -145,7 +147,9 @@ struct AccountSettingsView: View {
             }
             .padding(.horizontal, 16)
             .padding(.top, 12)
-            .padding(.bottom, 100)
+            .padding(.bottom, 24)
+            .frame(maxWidth: 860)
+            .frame(maxWidth: .infinity)
         }
         .background(palette.canvas.ignoresSafeArea())
         .navigationTitle("账号与服务器设置")
@@ -208,7 +212,9 @@ struct WebParityRegistryView: View {
             }
             .padding(.horizontal, 16)
             .padding(.top, 12)
-            .padding(.bottom, 100)
+            .padding(.bottom, 24)
+            .frame(maxWidth: 860)
+            .frame(maxWidth: .infinity)
         }
         .background(palette.canvas.ignoresSafeArea())
         .navigationTitle("官网能力映射表")

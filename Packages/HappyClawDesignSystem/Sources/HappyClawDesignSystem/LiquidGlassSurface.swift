@@ -8,7 +8,7 @@ import HappyClawDesignTokens
 /// - Uses native `.glassEffect(.regular.interactive(), in: shape)` on iOS 26 / Xcode 26+ SDK.
 /// - Respects `accessibilityReduceTransparency` with a crisp elevated paper surface fallback.
 /// - Never apply to dense reading prose or stacked content lists (use `HCPaperCard` instead).
-public struct HCLiquidGlassModifier<S: InsettableShape>: ViewModifier {
+public struct HCLiquidGlassModifier<S: Shape>: ViewModifier {
     @Environment(\.hcPalette) private var palette
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
@@ -27,7 +27,7 @@ public struct HCLiquidGlassModifier<S: InsettableShape>: ViewModifier {
             content
                 .background(
                     shape.fill(tinted ? palette.accentSoft : palette.elevated)
-                        .overlay(shape.strokeBorder(palette.border, lineWidth: 0.75))
+                        .overlay(shape.stroke(palette.border, lineWidth: 0.75))
                         .shadow(color: Color.black.opacity(palette.isDark ? 0.35 : 0.08), radius: 12, y: 4)
                 )
         } else {
@@ -71,7 +71,7 @@ public struct HCLiquidGlassModifier<S: InsettableShape>: ViewModifier {
                         )
                     )
                     .overlay(
-                        shape.strokeBorder(
+                        shape.stroke(
                             LinearGradient(
                                 colors: [
                                     Color.white.opacity(palette.isDark ? 0.22 : 0.72),
@@ -92,9 +92,25 @@ public struct HCLiquidGlassModifier<S: InsettableShape>: ViewModifier {
     }
 }
 
+/// Preset minimum radii for concentric surfaces so iOS 26 / iOS 27.1 (including iPhone Duo)
+/// align corners with container concentricity via `ConcentricRectangle`.
+public enum HCConcentricRadius: Sendable {
+    case medium   // minimum 18pt
+    case large    // minimum 22pt
+    case composer // minimum 24pt
+
+    var fallbackCornerRadius: CGFloat {
+        switch self {
+        case .medium: return 18
+        case .large: return 22
+        case .composer: return 24
+        }
+    }
+}
+
 public extension View {
     /// Apply Apple iOS 26 Liquid Glass styling to floating navigation/control surfaces.
-    func hcLiquidGlass<S: InsettableShape>(
+    func hcLiquidGlass<S: Shape>(
         in shape: S = Capsule(),
         interactive: Bool = true,
         tinted: Bool = false
@@ -102,9 +118,104 @@ public extension View {
         modifier(HCLiquidGlassModifier(shape: shape, interactive: interactive, tinted: tinted))
     }
 
+    /// Apply Liquid Glass using iOS 26 `ConcentricRectangle` when available so floating panels
+    /// match display/container corner concentricity on iPhone Duo and iPad.
+    @ViewBuilder
+    func hcConcentricLiquidGlass(
+        radius: HCConcentricRadius = .composer,
+        interactive: Bool = true,
+        tinted: Bool = false
+    ) -> some View {
+        #if compiler(>=6.2)
+        if #available(iOS 26.0, macOS 26.0, *) {
+            switch radius {
+            case .medium:
+                modifier(HCLiquidGlassModifier(
+                    shape: ConcentricRectangle(corners: .concentric(minimum: 18), isUniform: true),
+                    interactive: interactive,
+                    tinted: tinted
+                ))
+            case .large:
+                modifier(HCLiquidGlassModifier(
+                    shape: ConcentricRectangle(corners: .concentric(minimum: 22), isUniform: true),
+                    interactive: interactive,
+                    tinted: tinted
+                ))
+            case .composer:
+                modifier(HCLiquidGlassModifier(
+                    shape: ConcentricRectangle(corners: .concentric(minimum: 24), isUniform: true),
+                    interactive: interactive,
+                    tinted: tinted
+                ))
+            }
+        } else {
+            modifier(HCLiquidGlassModifier(
+                shape: RoundedRectangle(cornerRadius: radius.fallbackCornerRadius, style: .continuous),
+                interactive: interactive,
+                tinted: tinted
+            ))
+        }
+        #else
+        modifier(HCLiquidGlassModifier(
+            shape: RoundedRectangle(cornerRadius: radius.fallbackCornerRadius, style: .continuous),
+            interactive: interactive,
+            tinted: tinted
+        ))
+        #endif
+    }
+
     /// Clean warm paper surface for content cards, lists, and settings groups (non-glass layer).
     func hcPaperCard(cornerRadius: CGFloat = HappyClawMetrics.cornerMedium) -> some View {
         modifier(HCPaperCardModifier(cornerRadius: cornerRadius))
+    }
+
+    /// Paper card using iOS 26 `ConcentricRectangle` so hero cards (such as login) align
+    /// cleanly with outer/unfolded container corner radii on iPhone Duo.
+    @ViewBuilder
+    func hcConcentricPaperCard(radius: HCConcentricRadius = .large) -> some View {
+        #if compiler(>=6.2)
+        if #available(iOS 26.0, macOS 26.0, *) {
+            switch radius {
+            case .medium:
+                modifier(HCConcentricPaperCardModifier(
+                    shape: ConcentricRectangle(corners: .concentric(minimum: 18), isUniform: true)
+                ))
+            case .large:
+                modifier(HCConcentricPaperCardModifier(
+                    shape: ConcentricRectangle(corners: .concentric(minimum: 22), isUniform: true)
+                ))
+            case .composer:
+                modifier(HCConcentricPaperCardModifier(
+                    shape: ConcentricRectangle(corners: .concentric(minimum: 24), isUniform: true)
+                ))
+            }
+        } else {
+            modifier(HCPaperCardModifier(cornerRadius: radius.fallbackCornerRadius))
+        }
+        #else
+        modifier(HCPaperCardModifier(cornerRadius: radius.fallbackCornerRadius))
+        #endif
+    }
+}
+
+private struct HCConcentricPaperCardModifier<S: Shape>: ViewModifier {
+    @Environment(\.hcPalette) private var palette
+    let shape: S
+
+    func body(content: Content) -> some View {
+        content
+            .background(
+                shape
+                    .fill(palette.elevated)
+                    .overlay(
+                        shape.stroke(palette.border.opacity(palette.isDark ? 0.7 : 0.85), lineWidth: 0.75)
+                    )
+                    .shadow(
+                        color: Color.black.opacity(palette.isDark ? 0.20 : 0.035),
+                        radius: 8,
+                        y: 2
+                    )
+            )
     }
 }
 

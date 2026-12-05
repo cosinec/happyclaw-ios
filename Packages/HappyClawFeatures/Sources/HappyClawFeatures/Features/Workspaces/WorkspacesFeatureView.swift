@@ -38,7 +38,9 @@ struct WorkspacesFeatureView: View {
                 }
                 .padding(.horizontal, 16)
                 .padding(.top, 12)
-                .padding(.bottom, 100)
+                .padding(.bottom, 24)
+                .frame(maxWidth: 860)
+                .frame(maxWidth: .infinity)
             }
             .background(palette.canvas.ignoresSafeArea())
             .navigationTitle("工作区")
@@ -119,10 +121,14 @@ private struct WorkspaceCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 10) {
-                Text(workspace.agentProfileAvatarEmoji ?? "✦")
-                    .font(.title3)
-                    .frame(width: 38, height: 38)
-                    .background(RoundedRectangle(cornerRadius: 11, style: .continuous).fill(palette.accentSoft))
+                if let emoji = workspace.agentProfileAvatarEmoji, !emoji.isEmpty {
+                    Text(emoji)
+                        .font(.title3)
+                        .frame(width: 38, height: 38)
+                        .background(RoundedRectangle(cornerRadius: 11, style: .continuous).fill(palette.accentSoft))
+                } else {
+                    HCBrandMark(size: 38)
+                }
 
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 6) {
